@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Print Go</string>
+    <string name="brand_title">PRINT GO</string>
+    <string name="developer_name">KOLETI MANIDEEP</string>
+    <string name="footer_made_by">Made by KOLETI MANIDEEP</string>
+    <string name="splash_subtitle">Direct Native Printing Studio</string>
+    <string name="notification_channel_name">Print Go Jobs</string>
+    <string name="notification_channel_desc">Live printing progress, completion, and printer error alerts</string>
+    <string name="cd_app_logo">Print Go emblem</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_hero_printer">Modern wireless photo printer illustration</string>
+</resources>

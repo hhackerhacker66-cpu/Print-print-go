@@ -1,0 +1,6 @@
+{
+  "name": "Print Go",
+  "description": "Offline-first native Android printing studio with direct Wi-Fi/USB printing, Photo Editor, Passport Studio, ID Card Maker, PDF Tools, and QR Printing by KOLETI MANIDEEP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,377 @@
+package com.example
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.prefs.LocalUiStrings
+import com.example.data.prefs.stringsForLanguage
+import com.example.ui.components.LivePrintModal
+import com.example.ui.components.PrintGoSplashScreen
+import com.example.ui.navigation.AppRoute
+import com.example.ui.screens.ConnectPrinterScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.IdCardMakerScreen
+import com.example.ui.screens.PassportStudioScreen
+import com.example.ui.screens.PdfToolsScreen
+import com.example.ui.screens.PhotoEditorScreen
+import com.example.ui.screens.PrintDocumentsScreen
+import com.example.ui.screens.PrintHistoryScreen
+import com.example.ui.screens.PrintPhotosScreen
+import com.example.ui.screens.QrPrintingScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.PrintGoTheme
+import com.example.ui.viewmodel.PrintGoViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: PrintGoViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                viewModel.attachActivityProvider { this@MainActivity }
+            }
+            PrintGoApp(viewModel = viewModel)
+        }
+    }
+}
+
+private data class TopLevelTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@Composable
+fun PrintGoApp(viewModel: PrintGoViewModel) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val savedPrinters by viewModel.savedPrinters.collectAsStateWithLifecycle()
+    val defaultPrinter by viewModel.defaultPrinter.collectAsStateWithLifecycle()
+    val printHistory by viewModel.printHistory.collectAsStateWithLifecycle()
+    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+    val discoveredWifi by viewModel.discoveredWifiPrinters.collectAsStateWithLifecycle()
+    val isWifiScanning by viewModel.isWifiScanning.collectAsStateWithLifecycle()
+    val usbPrinters by viewModel.usbPrinters.collectAsStateWithLifecycle()
+    val usbMessage by viewModel.usbMessage.collectAsStateWithLifecycle()
+    val probeFeedback by viewModel.probeFeedback.collectAsStateWithLifecycle()
+    val livePrintState by viewModel.livePrintState.collectAsStateWithLifecycle()
+    val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    // Android 13+ notification permission for printing completed & error notifications
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val localizedStrings = stringsForLanguage(settings.language)
+
+    PrintGoTheme(
+        themeStyle = settings.themeStyle,
+        darkTheme = settings.darkMode
+    ) {
+        CompositionLocalProvider(LocalUiStrings provides localizedStrings) {
+            if (showSplash) {
+                PrintGoSplashScreen(onFinished = { showSplash = false })
+            } else {
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route ?: AppRoute.DASHBOARD
+
+                val topTabs = listOf(
+                    TopLevelTab(AppRoute.DASHBOARD, localizedStrings.dashboard, Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+                    TopLevelTab(AppRoute.CONNECT_PRINTER, localizedStrings.printers, Icons.Filled.Print, Icons.Outlined.Print, "nav_printers"),
+                    TopLevelTab(AppRoute.PRINT_HISTORY, localizedStrings.history, Icons.Filled.History, Icons.Outlined.History, "nav_history"),
+                    TopLevelTab(AppRoute.SETTINGS, localizedStrings.settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+                )
+                val isTopLevel = topTabs.any { it.route == currentRoute }
+
+                fun navigateTopTab(route: String) {
+                    navController.navigate(route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavigationRail = maxWidth >= 600.dp
+
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        bottomBar = {
+                            if (isTopLevel && !useNavigationRail) {
+                                NavigationBar {
+                                    topTabs.forEach { tab ->
+                                        val selected = currentRoute == tab.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateTopTab(tab.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (isTopLevel && useNavigationRail) {
+                                NavigationRail {
+                                    topTabs.forEach { tab ->
+                                        val selected = currentRoute == tab.route
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateTopTab(tab.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+
+                            NavHost(
+                                navController = navController,
+                                startDestination = AppRoute.DASHBOARD,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                composable(AppRoute.DASHBOARD) {
+                                    DashboardScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
+                                        recentHistory = recentHistory,
+                                        onNavigate = { route ->
+                                            if (topTabs.any { it.route == route }) {
+                                                navigateTopTab(route)
+                                            } else {
+                                                navController.navigate(route)
+                                            }
+                                        },
+                                        onPrintTestPage = { viewModel.printDiagnosticTestPage() }
+                                    )
+                                }
+
+                                composable(AppRoute.CONNECT_PRINTER) {
+                                    ConnectPrinterScreen(
+                                        savedPrinters = savedPrinters,
+                                        discoveredWifiPrinters = discoveredWifi,
+                                        isWifiScanning = isWifiScanning,
+                                        usbPrinters = usbPrinters,
+                                        probeFeedback = probeFeedback,
+                                        usbMessage = usbMessage,
+                                        defaultPort = settings.wifiDefaultPort,
+                                        onStartWifiScan = { viewModel.startWifiScan() },
+                                        onStopWifiScan = { viewModel.stopWifiScan() },
+                                        onConnectWifiDiscovered = { viewModel.connectDiscoveredWifiPrinter(it) },
+                                        onAddManualWifi = { name, host, port, proto, ipp ->
+                                            viewModel.addManualWifiPrinter(name, host, port, proto, ipp)
+                                        },
+                                        onScanUsb = { viewModel.scanUsb(it) },
+                                        onConnectUsb = { viewModel.connectUsbPrinter(it) },
+                                        onSelectSystemDriver = { viewModel.selectAndroidNativePrinter() },
+                                        onSelectSaved = { viewModel.selectSavedPrinter(it) },
+                                        onTestSaved = { viewModel.testSavedPrinter(it) },
+                                        onDeleteSaved = { viewModel.deleteSavedPrinter(it) },
+                                        onPrintTestPage = { viewModel.printDiagnosticTestPage() }
+                                    )
+                                }
+
+                                composable(AppRoute.PRINT_HISTORY) {
+                                    PrintHistoryScreen(
+                                        history = printHistory,
+                                        onReprintFile = { file, name, type, pages ->
+                                            viewModel.printPdfFile(file, name, type, pages)
+                                        },
+                                        onDeleteItem = { viewModel.deleteHistoryItem(it) },
+                                        onClearAll = { viewModel.clearAllHistory() }
+                                    )
+                                }
+
+                                composable(AppRoute.SETTINGS) {
+                                    SettingsScreen(
+                                        settings = settings,
+                                        defaultPrinter = defaultPrinter,
+                                        storageStats = storageStats,
+                                        onSelectTheme = { viewModel.setThemeStyle(it) },
+                                        onToggleDarkMode = { viewModel.setDarkMode(it) },
+                                        onSelectPaperSize = { viewModel.setPaperSize(it) },
+                                        onSelectPrintQuality = { viewModel.setPrintQuality(it) },
+                                        onSelectColorMode = { viewModel.setColorMode(it) },
+                                        onSelectLanguage = { viewModel.setLanguage(it) },
+                                        onToggleWifiAutoDiscovery = { viewModel.setWifiAutoDiscovery(it) },
+                                        onTogglePreferIpp = { viewModel.setPreferIpp(it) },
+                                        onSetDefaultPort = { viewModel.setWifiDefaultPort(it) },
+                                        onToggleUsbAutoDetect = { viewModel.setUsbAutoDetect(it) },
+                                        onSetCopies = { viewModel.setCopies(it) },
+                                        onOpenPrinters = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
+                                        onRefreshStorage = { viewModel.refreshStorageStats() },
+                                        onClearCache = { viewModel.clearTempCache() },
+                                        onClearExports = { viewModel.clearExportedFiles() }
+                                    )
+                                }
+
+                                composable(AppRoute.PRINT_DOCUMENTS) {
+                                    PrintDocumentsScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
+                                        onColorModeChange = { viewModel.setColorMode(it) },
+                                        onCopiesChange = { viewModel.setCopies(it) },
+                                        onPrintPdf = { file, name, type, pages ->
+                                            viewModel.printPdfFile(file, name, type, pages)
+                                        },
+                                        onPrintTestPage = { viewModel.printDiagnosticTestPage() },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.PRINT_PHOTOS) {
+                                    PrintPhotosScreen(
+                                        settings = settings,
+                                        onPaperSizeChange = { viewModel.setPaperSize(it) },
+                                        onColorModeChange = { viewModel.setColorMode(it) },
+                                        onPrintBitmap = { bmp, name, type ->
+                                            viewModel.printBitmap(bmp, name, type)
+                                        },
+                                        onPrintPdf = { file, name, type, pages ->
+                                            viewModel.printPdfFile(file, name, type, pages)
+                                        },
+                                        onOpenPhotoEditor = { navController.navigate(AppRoute.PHOTO_EDITOR) },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.PHOTO_EDITOR) {
+                                    PhotoEditorScreen(
+                                        onPrintBitmap = { bmp, name, type ->
+                                            viewModel.printBitmap(bmp, name, type)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.PASSPORT_STUDIO) {
+                                    PassportStudioScreen(
+                                        onPrintBitmap = { bmp, name, type ->
+                                            viewModel.printBitmap(bmp, name, type)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.ID_CARD_MAKER) {
+                                    IdCardMakerScreen(
+                                        onPrintBitmap = { bmp, name, type ->
+                                            viewModel.printBitmap(bmp, name, type)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.PDF_TOOLS) {
+                                    PdfToolsScreen(
+                                        defaultPaperSize = settings.paperSize,
+                                        onPrintPdf = { file, name, type, pages ->
+                                            viewModel.printPdfFile(file, name, type, pages)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(AppRoute.QR_PRINTING) {
+                                    QrPrintingScreen(
+                                        onPrintBitmap = { bmp, name, type ->
+                                            viewModel.printBitmap(bmp, name, type)
+                                        },
+                                        onPrintPdf = { file, name, type, pages ->
+                                            viewModel.printPdfFile(file, name, type, pages)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Global Live Printing Modal Overlay (works from every screen)
+                    LivePrintModal(
+                        state = livePrintState,
+                        onPause = { viewModel.livePrintEngine.pause() },
+                        onResume = { viewModel.livePrintEngine.resume() },
+                        onCancel = { viewModel.livePrintEngine.cancel() },
+                        onRetry = { viewModel.livePrintEngine.retry() },
+                        onDismiss = { viewModel.livePrintEngine.dismiss() }
+                    )
+                }
+            }
+        }
+    }
+}
