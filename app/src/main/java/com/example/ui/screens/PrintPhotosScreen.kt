@@ -60,23 +60,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.db.SavedPrinterEntity
 import com.example.data.prefs.ColorMode
 import com.example.data.prefs.PaperSize
 import com.example.data.prefs.PrintSettings
 import com.example.engine.pdf.PdfToolsEngine
 import com.example.engine.studio.BitmapIoHelper
+import com.example.ui.components.ActivePrinterBar
 import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PrintPhotosScreen(
+    defaultPrinter: SavedPrinterEntity?,
     settings: PrintSettings,
     onPaperSizeChange: (PaperSize) -> Unit,
     onColorModeChange: (ColorMode) -> Unit,
     onPrintBitmap: (Bitmap, String, String) -> Unit,
     onPrintPdf: (File, String, String, Int) -> Unit,
     onOpenPhotoEditor: () -> Unit,
+    onSwitchPrinter: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -144,6 +148,14 @@ fun PrintPhotosScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                ActivePrinterBar(
+                    printer = defaultPrinter,
+                    settings = settings,
+                    onSwitchPrinter = onSwitchPrinter
+                )
+            }
+
             if (selectedUris.isEmpty()) {
                 item {
                     Card(

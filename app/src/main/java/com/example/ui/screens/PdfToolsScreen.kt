@@ -68,19 +68,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.db.SavedPrinterEntity
 import com.example.data.prefs.PaperSize
+import com.example.data.prefs.PrintSettings
 import com.example.engine.pdf.PdfFileInfo
 import com.example.engine.pdf.PdfToolsEngine
+import com.example.ui.components.ActivePrinterBar
 import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfToolsScreen(
-    defaultPaperSize: PaperSize,
+    defaultPrinter: SavedPrinterEntity?,
+    settings: PrintSettings,
     onPrintPdf: (File, String, String, Int) -> Unit,
+    onSwitchPrinter: () -> Unit,
     onBack: () -> Unit
 ) {
+    val defaultPaperSize = settings.paperSize
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val exportsDir = remember { File(context.filesDir, "exports").apply { mkdirs() } }
@@ -193,6 +199,14 @@ fun PdfToolsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item {
+                    ActivePrinterBar(
+                        printer = defaultPrinter,
+                        settings = settings,
+                        onSwitchPrinter = onSwitchPrinter
+                    )
+                }
+
                 if (!statusMsg.isNullOrBlank()) {
                     item {
                         Surface(

@@ -39,6 +39,7 @@ class SettingsRepository(private val context: Context) {
         val WIFI_DEFAULT_PORT = intPreferencesKey("wifi_default_port")
         val PREFER_IPP = booleanPreferencesKey("prefer_ipp")
         val USB_AUTO_DETECT = booleanPreferencesKey("usb_auto_detect")
+        val AUTO_FALLBACK_SYSTEM = booleanPreferencesKey("auto_fallback_system")
         val COPIES = intPreferencesKey("copies")
     }
 
@@ -64,6 +65,7 @@ class SettingsRepository(private val context: Context) {
             wifiDefaultPort = prefs[Keys.WIFI_DEFAULT_PORT] ?: 9100,
             preferIppProtocol = prefs[Keys.PREFER_IPP] ?: true,
             usbAutoDetect = prefs[Keys.USB_AUTO_DETECT] ?: true,
+            autoFallbackToSystemPrint = prefs[Keys.AUTO_FALLBACK_SYSTEM] ?: true,
             copies = (prefs[Keys.COPIES] ?: 1).coerceIn(1, 50)
         )
     }
@@ -106,6 +108,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateUsbAutoDetect(enabled: Boolean) {
         context.printGoDataStore.edit { it[Keys.USB_AUTO_DETECT] = enabled }
+    }
+
+    suspend fun updateAutoFallbackToSystem(enabled: Boolean) {
+        context.printGoDataStore.edit { it[Keys.AUTO_FALLBACK_SYSTEM] = enabled }
     }
 
     suspend fun updateCopies(copies: Int) {

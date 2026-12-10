@@ -25,6 +25,9 @@ interface SavedPrinterDao {
     @Query("SELECT * FROM saved_printers WHERE usbVendorId = :vid AND usbProductId = :pid LIMIT 1")
     suspend fun findUsbPrinter(vid: Int, pid: Int): SavedPrinterEntity?
 
+    @Query("SELECT * FROM saved_printers WHERE connectionType = 'SYSTEM' LIMIT 1")
+    suspend fun findSystemPrinter(): SavedPrinterEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPrinter(printer: SavedPrinterEntity): Long
 

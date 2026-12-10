@@ -75,6 +75,7 @@ fun SettingsScreen(
     onTogglePreferIpp: (Boolean) -> Unit,
     onSetDefaultPort: (Int) -> Unit,
     onToggleUsbAutoDetect: (Boolean) -> Unit,
+    onToggleAutoFallback: (Boolean) -> Unit,
     onSetCopies: (Int) -> Unit,
     onOpenPrinters: () -> Unit,
     onRefreshStorage: () -> Unit,
@@ -251,6 +252,13 @@ fun SettingsScreen(
                         subtitle = "Detect USB Printer Class (0x07) automatically on OTG attach",
                         checked = settings.usbAutoDetect,
                         onCheckedChange = onToggleUsbAutoDetect
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    SettingsSwitchRow(
+                        title = "Auto-Fallback to Android Print Spooler",
+                        subtitle = "Automatically send via Android Print Spooler if direct Wi-Fi/USB printer is unreachable",
+                        checked = settings.autoFallbackToSystemPrint,
+                        onCheckedChange = onToggleAutoFallback
                     )
                 }
             }

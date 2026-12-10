@@ -9,6 +9,7 @@ import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
+import android.print.PrintJob
 import android.print.PrintManager
 import com.example.data.prefs.ColorMode
 import com.example.data.prefs.PaperSize
@@ -18,8 +19,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * Built-in Android OS Print Framework adapter (no third-party app needed).
- * Allows direct printing to any OS-registered driver or saving via system spooler.
+ * Built-in Android OS Print Framework adapter (no third-party app required).
+ * Returns the live android.print.PrintJob handle and properly reports layout/write/finish/cancel lifecycle events.
  */
 object AndroidNativePrintAdapter {
 
@@ -27,14 +28,20 @@ object AndroidNativePrintAdapter {
         activity: Activity,
         pdfFile: File,
         jobName: String,
+        pageCount: Int,
         settings: PrintSettings,
-        onComplete: () -> Unit,
+        onAdapterFinished: (written: Boolean) -> Unit,
         onError: (String) -> Unit
-    ) {
+    ): PrintJob? {
+        if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            onError("Prepared PDF document is missing or empty")
+            return null
+        }
+
         val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
-            onError("Android Print Service unavailable on this device")
-            return
+            onError("Android Print Service is unavailable on this device")
+            return null
         }
 
         val mediaSize = when (settings.paperSize) {
@@ -58,6 +65,8 @@ object AndroidNativePrintAdapter {
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .build()
 
+        var didWrite = false
+
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -70,9 +79,10 @@ object AndroidNativePrintAdapter {
                     callback.onLayoutCancelled()
                     return
                 }
+                val safeCount = if (pageCount > 0) pageCount else PrintDocumentInfo.PAGE_COUNT_UNKNOWN
                 val info = PrintDocumentInfo.Builder(pdfFile.name)
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .setPageCount(safeCount)
                     .build()
                 callback.onLayoutFinished(info, true)
             }
@@ -86,7 +96,7 @@ object AndroidNativePrintAdapter {
                 runCatching {
                     FileInputStream(pdfFile).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
-                            val buffer = ByteArray(8192)
+                            val buffer = ByteArray(16384)
                             var read: Int
                             while (input.read(buffer).also { read = it } != -1) {
                                 if (cancellationSignal?.isCanceled == true) {
@@ -98,20 +108,25 @@ object AndroidNativePrintAdapter {
                             output.flush()
                         }
                     }
+                    didWrite = true
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-                    onComplete()
                 }.onFailure { ex ->
                     val msg = ex.localizedMessage ?: "Failed writing PDF to Android print spooler"
                     callback.onWriteFailed(msg)
                     onError(msg)
                 }
             }
+
+            override fun onFinish() {
+                super.onFinish()
+                onAdapterFinished(didWrite)
+            }
         }
 
-        runCatching {
-            printManager.print("PRINT_GO_$jobName", adapter, attributes)
+        return runCatching {
+            printManager.print("PRINT_GO_${jobName.take(40)}", adapter, attributes)
         }.onFailure { ex ->
-            onError(ex.localizedMessage ?: "Failed to open Android Print Manager")
-        }
+            onError(ex.localizedMessage ?: "Failed to launch Android Print Spooler")
+        }.getOrNull()
     }
 }

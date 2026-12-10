@@ -62,12 +62,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.db.SavedPrinterEntity
+import com.example.data.prefs.PrintSettings
 import com.example.engine.studio.BitmapIoHelper
 import com.example.engine.studio.PassportBgOption
 import com.example.engine.studio.PassportPreset
 import com.example.engine.studio.PassportSheetConfig
 import com.example.engine.studio.PassportSheetPaper
 import com.example.engine.studio.PassportStudioEngine
+import com.example.ui.components.ActivePrinterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,7 +79,10 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PassportStudioScreen(
+    defaultPrinter: SavedPrinterEntity?,
+    settings: PrintSettings,
     onPrintBitmap: (Bitmap, String, String) -> Unit,
+    onSwitchPrinter: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -157,6 +163,14 @@ fun PassportStudioScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                ActivePrinterBar(
+                    printer = defaultPrinter,
+                    settings = settings,
+                    onSwitchPrinter = onSwitchPrinter
+                )
+            }
+
             if (sourcePortrait == null) {
                 item {
                     Card(

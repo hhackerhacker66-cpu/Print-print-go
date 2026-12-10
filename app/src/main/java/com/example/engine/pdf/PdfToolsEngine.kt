@@ -465,6 +465,108 @@ object PdfToolsEngine {
         }
     }
 
+    suspend fun textToPdf(
+        context: Context,
+        title: String,
+        bodyText: String,
+        paperSize: PaperSize
+    ): Result<PdfFileInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(title.isNotBlank() || bodyText.isNotBlank()) { "Enter document title or text to print" }
+            val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+            val safeName = title.ifBlank { "QuickDoc" }.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(36)
+            val outFile = File(outDir, "${safeName}_${System.currentTimeMillis()}.pdf")
+
+            val pageW = paperSize.widthPoints
+            val pageH = paperSize.heightPoints
+            val margin = 42f
+            val maxLineWidth = pageW - margin * 2
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 18f
+                isFakeBoldText = true
+            }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF1E293B.toInt()
+                textSize = 12.5f
+            }
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF64748B.toInt()
+                textSize = 9.5f
+            }
+
+            // Word-wrap all paragraphs cleanly
+            val wrappedLines = mutableListOf<String>()
+            bodyText.replace("\r\n", "\n").split("\n").forEach { paragraph ->
+                if (paragraph.isBlank()) {
+                    wrappedLines.add("")
+                } else {
+                    val words = paragraph.split(Regex("\\s+"))
+                    var current = ""
+                    for (word in words) {
+                        val candidate = if (current.isEmpty()) word else "$current $word"
+                        if (bodyPaint.measureText(candidate) <= maxLineWidth) {
+                            current = candidate
+                        } else {
+                            if (current.isNotEmpty()) wrappedLines.add(current)
+                            current = word
+                        }
+                    }
+                    if (current.isNotEmpty()) wrappedLines.add(current)
+                }
+            }
+
+            val doc = PdfDocument()
+            try {
+                var lineIdx = 0
+                var pageNum = 1
+                val lineHeight = 18f
+                do {
+                    val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create()
+                    val page = doc.startPage(pageInfo)
+                    val c = page.canvas
+                    c.drawColor(Color.WHITE)
+
+                    var y = margin + 16f
+                    if (pageNum == 1 && title.isNotBlank()) {
+                        c.drawText(title.take(65), margin, y, titlePaint)
+                        y += 14f
+                        c.drawLine(margin, y, pageW - margin, y, footerPaint)
+                        y += 22f
+                    }
+
+                    val bottomLimit = pageH - margin - 18f
+                    while (lineIdx < wrappedLines.size && y <= bottomLimit) {
+                        c.drawText(wrappedLines[lineIdx], margin, y, bodyPaint)
+                        y += lineHeight
+                        lineIdx++
+                    }
+
+                    c.drawText(
+                        "PRINT GO • Page $pageNum • Made by KOLETI MANIDEEP",
+                        margin,
+                        pageH - 22f,
+                        footerPaint
+                    )
+                    doc.finishPage(page)
+                    pageNum++
+                } while (lineIdx < wrappedLines.size)
+
+                FileOutputStream(outFile).use { doc.writeTo(it) }
+            } finally {
+                doc.close()
+            }
+
+            PdfFileInfo(
+                file = outFile,
+                displayName = outFile.name,
+                pageCount = countPages(outFile).coerceAtLeast(1),
+                sizeBytes = outFile.length()
+            )
+        }
+    }
+
     private fun resolveDisplayName(context: Context, uri: Uri): String? {
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->

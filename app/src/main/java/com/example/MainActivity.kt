@@ -1,6 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -42,7 +47,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -68,15 +72,53 @@ import com.example.ui.theme.PrintGoTheme
 import com.example.ui.viewmodel.PrintGoViewModel
 
 class MainActivity : ComponentActivity() {
+    private val printGoViewModel: PrintGoViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        printGoViewModel.attachActivityProvider { this@MainActivity }
+        handleIncomingIntent(intent)
         setContent {
-            val viewModel: PrintGoViewModel = viewModel()
-            LaunchedEffect(Unit) {
-                viewModel.attachActivityProvider { this@MainActivity }
+            PrintGoApp(viewModel = printGoViewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                }
+                printGoViewModel.handleUsbDeviceAttached(device)
             }
-            PrintGoApp(viewModel = viewModel)
+            Intent.ACTION_SEND -> {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) {
+                    printGoViewModel.handleSharedUri(uri, intent.type)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data
+                if (uri != null) {
+                    printGoViewModel.handleSharedUri(uri, intent.type)
+                }
+            }
         }
     }
 }
@@ -98,6 +140,11 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val discoveredWifi by viewModel.discoveredWifiPrinters.collectAsStateWithLifecycle()
     val isWifiScanning by viewModel.isWifiScanning.collectAsStateWithLifecycle()
+    val wifiScanStatus by viewModel.wifiScanStatus.collectAsStateWithLifecycle()
+    val wifiScanProgress by viewModel.wifiScanProgress.collectAsStateWithLifecycle()
+    val useThermalEscPos by viewModel.useThermalEscPos.collectAsStateWithLifecycle()
+    val isAutoSettingUp by viewModel.isAutoSettingUp.collectAsStateWithLifecycle()
+    val autoSetupStatus by viewModel.autoSetupStatus.collectAsStateWithLifecycle()
     val usbPrinters by viewModel.usbPrinters.collectAsStateWithLifecycle()
     val usbMessage by viewModel.usbMessage.collectAsStateWithLifecycle()
     val probeFeedback by viewModel.probeFeedback.collectAsStateWithLifecycle()
@@ -209,6 +256,9 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         defaultPrinter = defaultPrinter,
                                         settings = settings,
                                         recentHistory = recentHistory,
+                                        isAutoSettingUp = isAutoSettingUp,
+                                        autoSetupStatus = autoSetupStatus,
+                                        onAutoSetupPrinter = { viewModel.runAutoPrinterSetup(userInitiated = true) },
                                         onNavigate = { route ->
                                             if (topTabs.any { it.route == route }) {
                                                 navigateTopTab(route)
@@ -225,10 +275,17 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         savedPrinters = savedPrinters,
                                         discoveredWifiPrinters = discoveredWifi,
                                         isWifiScanning = isWifiScanning,
+                                        wifiScanStatus = wifiScanStatus,
+                                        wifiScanProgress = wifiScanProgress,
                                         usbPrinters = usbPrinters,
                                         probeFeedback = probeFeedback,
                                         usbMessage = usbMessage,
                                         defaultPort = settings.wifiDefaultPort,
+                                        useThermalEscPos = useThermalEscPos,
+                                        isAutoSettingUp = isAutoSettingUp,
+                                        autoSetupStatus = autoSetupStatus,
+                                        onAutoSetupPrinter = { viewModel.runAutoPrinterSetup(userInitiated = true) },
+                                        onToggleThermalEscPos = { viewModel.setUseThermalEscPos(it) },
                                         onStartWifiScan = { viewModel.startWifiScan() },
                                         onStopWifiScan = { viewModel.stopWifiScan() },
                                         onConnectWifiDiscovered = { viewModel.connectDiscoveredWifiPrinter(it) },
@@ -271,6 +328,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         onTogglePreferIpp = { viewModel.setPreferIpp(it) },
                                         onSetDefaultPort = { viewModel.setWifiDefaultPort(it) },
                                         onToggleUsbAutoDetect = { viewModel.setUsbAutoDetect(it) },
+                                        onToggleAutoFallback = { viewModel.setAutoFallbackToSystem(it) },
                                         onSetCopies = { viewModel.setCopies(it) },
                                         onOpenPrinters = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onRefreshStorage = { viewModel.refreshStorageStats() },
@@ -288,13 +346,18 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         onPrintPdf = { file, name, type, pages ->
                                             viewModel.printPdfFile(file, name, type, pages)
                                         },
+                                        onPrintTextDocument = { title, body ->
+                                            viewModel.printTextDocument(title, body)
+                                        },
                                         onPrintTestPage = { viewModel.printDiagnosticTestPage() },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.PRINT_PHOTOS) {
                                     PrintPhotosScreen(
+                                        defaultPrinter = defaultPrinter,
                                         settings = settings,
                                         onPaperSizeChange = { viewModel.setPaperSize(it) },
                                         onColorModeChange = { viewModel.setColorMode(it) },
@@ -305,55 +368,70 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                             viewModel.printPdfFile(file, name, type, pages)
                                         },
                                         onOpenPhotoEditor = { navController.navigate(AppRoute.PHOTO_EDITOR) },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.PHOTO_EDITOR) {
                                     PhotoEditorScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
                                         onPrintBitmap = { bmp, name, type ->
                                             viewModel.printBitmap(bmp, name, type)
                                         },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.PASSPORT_STUDIO) {
                                     PassportStudioScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
                                         onPrintBitmap = { bmp, name, type ->
                                             viewModel.printBitmap(bmp, name, type)
                                         },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.ID_CARD_MAKER) {
                                     IdCardMakerScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
                                         onPrintBitmap = { bmp, name, type ->
                                             viewModel.printBitmap(bmp, name, type)
                                         },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.PDF_TOOLS) {
                                     PdfToolsScreen(
-                                        defaultPaperSize = settings.paperSize,
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
                                         onPrintPdf = { file, name, type, pages ->
                                             viewModel.printPdfFile(file, name, type, pages)
                                         },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
 
                                 composable(AppRoute.QR_PRINTING) {
                                     QrPrintingScreen(
+                                        defaultPrinter = defaultPrinter,
+                                        settings = settings,
                                         onPrintBitmap = { bmp, name, type ->
                                             viewModel.printBitmap(bmp, name, type)
                                         },
                                         onPrintPdf = { file, name, type, pages ->
                                             viewModel.printPdfFile(file, name, type, pages)
                                         },
+                                        onSwitchPrinter = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -368,6 +446,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                         onResume = { viewModel.livePrintEngine.resume() },
                         onCancel = { viewModel.livePrintEngine.cancel() },
                         onRetry = { viewModel.livePrintEngine.retry() },
+                        onFallbackSystemPrint = { viewModel.fallbackToSystemPrint() },
                         onDismiss = { viewModel.livePrintEngine.dismiss() }
                     )
                 }

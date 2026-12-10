@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -35,6 +36,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +56,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,10 +76,17 @@ fun ConnectPrinterScreen(
     savedPrinters: List<SavedPrinterEntity>,
     discoveredWifiPrinters: List<DiscoveredWifiPrinter>,
     isWifiScanning: Boolean,
+    wifiScanStatus: String?,
+    wifiScanProgress: Float,
     usbPrinters: List<DetectedUsbPrinter>,
     probeFeedback: String?,
     usbMessage: String?,
     defaultPort: Int,
+    useThermalEscPos: Boolean,
+    isAutoSettingUp: Boolean,
+    autoSetupStatus: String?,
+    onAutoSetupPrinter: () -> Unit,
+    onToggleThermalEscPos: (Boolean) -> Unit,
     onStartWifiScan: () -> Unit,
     onStopWifiScan: () -> Unit,
     onConnectWifiDiscovered: (DiscoveredWifiPrinter) -> Unit,
@@ -104,7 +115,7 @@ fun ConnectPrinterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Direct Printer Connection") },
+                title = { Text("Printer Connection Hub") },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack, modifier = Modifier.testTag("printer_back_btn")) {
@@ -119,7 +130,7 @@ fun ConnectPrinterScreen(
                             .padding(end = 10.dp)
                             .testTag("printer_test_page_action")
                     ) {
-                        Text("Test Page")
+                        Text("Test Print")
                     }
                 }
             )
@@ -135,7 +146,7 @@ fun ConnectPrinterScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Wi-Fi LAN") },
+                    text = { Text("Wi-Fi & OS") },
                     icon = { Icon(Icons.Filled.Wifi, contentDescription = "Wi-Fi Printers") }
                 )
                 Tab(
@@ -155,14 +166,59 @@ fun ConnectPrinterScreen(
                 )
             }
 
-            // Live status banner
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto Printer Setup",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = autoSetupStatus ?: "Automatically detects USB OTG, Wi-Fi IPP/9100, or Android Print Driver.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = onAutoSetupPrinter,
+                        enabled = !isAutoSettingUp,
+                        modifier = Modifier.testTag("printer_hub_auto_setup_btn")
+                    ) {
+                        if (isAutoSettingUp) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Auto")
+                        }
+                    }
+                }
+            }
+
             val bannerText = probeFeedback ?: usbMessage
-            if (!bannerText.isNullOrBlank()) {
+            if (!bannerText.isNullOrBlank() && bannerText != autoSetupStatus) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(12.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
@@ -178,11 +234,15 @@ fun ConnectPrinterScreen(
                 0 -> WifiTabContent(
                     discovered = discoveredWifiPrinters,
                     isScanning = isWifiScanning,
+                    scanStatus = wifiScanStatus,
+                    scanProgress = wifiScanProgress,
                     manualName = manualName,
                     manualHost = manualHost,
                     manualPort = manualPort,
                     manualProtocol = manualProtocol,
                     manualIppPath = manualIppPath,
+                    useThermalEscPos = useThermalEscPos,
+                    onToggleThermal = onToggleThermalEscPos,
                     onManualNameChange = { manualName = it },
                     onManualHostChange = { manualHost = it },
                     onManualPortChange = { manualPort = it },
@@ -205,6 +265,8 @@ fun ConnectPrinterScreen(
                 1 -> UsbTabContent(
                     usbPrinters = usbPrinters,
                     showAllUsb = showAllUsb,
+                    useThermalEscPos = useThermalEscPos,
+                    onToggleThermal = onToggleThermalEscPos,
                     onToggleShowAll = {
                         showAllUsb = it
                         onScanUsb(it)
@@ -229,11 +291,15 @@ fun ConnectPrinterScreen(
 private fun WifiTabContent(
     discovered: List<DiscoveredWifiPrinter>,
     isScanning: Boolean,
+    scanStatus: String?,
+    scanProgress: Float,
     manualName: String,
     manualHost: String,
     manualPort: String,
     manualProtocol: PrinterProtocol,
     manualIppPath: String,
+    useThermalEscPos: Boolean,
+    onToggleThermal: (Boolean) -> Unit,
     onManualNameChange: (String) -> Unit,
     onManualHostChange: (String) -> Unit,
     onManualPortChange: (String) -> Unit,
@@ -248,10 +314,46 @@ private fun WifiTabContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Automatic mDNS Discovery Card
+        // Universal Android Native Print Spooler Card (Works with ALL HP, Canon, Epson, Brother, Mopria)
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Android Native Print Spooler",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Works immediately with HP, Canon, Epson, Brother, Mopria Wi-Fi Direct & Save as PDF without IP setup.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = onSelectSystemDriver,
+                            modifier = Modifier.testTag("select_os_driver_btn")
+                        ) {
+                            Text("Use Now")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dual mDNS + Active LAN Subnet Scanner Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -261,9 +363,9 @@ private fun WifiTabContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Automatic Wi-Fi Discovery", style = MaterialTheme.typography.titleMedium)
+                            Text("Direct Wi-Fi Auto-Scanner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Scans LAN for IPP, AirPrint, Mopria & JetDirect printers",
+                                "Scans mDNS + your entire Wi-Fi subnet for ports 631 (IPP) & 9100 (Raw)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -289,23 +391,36 @@ private fun WifiTabContent(
                         }
                     }
 
-                    if (discovered.isEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = if (isScanning) "Listening on local Wi-Fi multicast (mDNS)..."
-                            else "Tap Scan to discover Wi-Fi printers on your network, or enter an IP address below.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (isScanning) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { scanProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            strokeCap = StrokeCap.Round
                         )
-                    } else {
-                        Spacer(Modifier.height(12.dp))
+                    }
+
+                    if (!scanStatus.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = scanStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (discovered.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
                         discovered.forEach { printer ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -315,7 +430,7 @@ private fun WifiTabContent(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(printer.serviceName, style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "${printer.host}:${printer.port} • ${printer.protocol.name}",
+                                            "${printer.host}:${printer.port} • ${printer.protocol.name} (${printer.discoverySource})",
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -331,17 +446,17 @@ private fun WifiTabContent(
             }
         }
 
-        // Manual Wi-Fi Printer Setup Card
+        // Manual IP Setup Card
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Manual Wi-Fi Printer Setup", style = MaterialTheme.typography.titleMedium)
+                    Text("Manual Wi-Fi Printer Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -359,7 +474,7 @@ private fun WifiTabContent(
                     OutlinedTextField(
                         value = manualName,
                         onValueChange = onManualNameChange,
-                        label = { Text("Printer Name (e.g., HP LaserJet Office)") },
+                        label = { Text("Printer Name (e.g., Epson EcoTank / HP LaserJet)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -392,10 +507,26 @@ private fun WifiTabContent(
                         OutlinedTextField(
                             value = manualIppPath,
                             onValueChange = onManualIppPathChange,
-                            label = { Text("IPP Endpoint Path") },
+                            label = { Text("IPP Path (auto-probes /ipp/print, /ipp/printer, /)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Thermal ESC/POS Mode (58/80mm)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Enable for receipt/label thermal printers on port 9100",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = useThermalEscPos, onCheckedChange = onToggleThermal)
+                        }
                     }
 
                     Button(
@@ -406,39 +537,7 @@ private fun WifiTabContent(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "Add Printer", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Connect & Remember Printer")
-                    }
-                }
-            }
-        }
-
-        // Built-in Android OS Print Driver Card
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Android Native Print Driver", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Use Android's built-in OS print spooler (zero third-party apps needed)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    FilledTonalButton(
-                        onClick = onSelectSystemDriver,
-                        modifier = Modifier.testTag("select_os_driver_btn")
-                    ) {
-                        Text("Use OS")
+                        Text("Probe, Connect & Remember Printer")
                     }
                 }
             }
@@ -450,6 +549,8 @@ private fun WifiTabContent(
 private fun UsbTabContent(
     usbPrinters: List<DetectedUsbPrinter>,
     showAllUsb: Boolean,
+    useThermalEscPos: Boolean,
+    onToggleThermal: (Boolean) -> Unit,
     onToggleShowAll: (Boolean) -> Unit,
     onRefreshUsb: () -> Unit,
     onConnectUsb: (DetectedUsbPrinter) -> Unit
@@ -460,19 +561,19 @@ private fun UsbTabContent(
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("USB OTG Direct Printers", style = MaterialTheme.typography.titleMedium)
+                            Text("USB OTG Direct Printing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Connect your printer with a USB-C / OTG cable to print directly",
+                                "Connect any USB Printer (Class 0x07) via OTG adapter",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -487,7 +588,22 @@ private fun UsbTabContent(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Thermal ESC/POS Raster Mode", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Enable for USB thermal receipt/label printers; disable for PDF/Laser printers",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = useThermalEscPos, onCheckedChange = onToggleThermal)
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -503,7 +619,7 @@ private fun UsbTabContent(
         if (usbPrinters.isEmpty()) {
             item {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                 ) {
                     Column(
@@ -516,13 +632,13 @@ private fun UsbTabContent(
                             imageVector = Icons.Filled.Usb,
                             contentDescription = "No USB printer connected",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(42.dp)
+                            modifier = Modifier.size(44.dp)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text("No USB OTG Printer Detected", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Plug in a compatible USB Printer (Class 0x07) via OTG adapter, enable OTG in Android settings if required, then tap Scan.",
+                            "Plug in a USB-C / OTG cable connected to your printer, enable OTG in Android settings if required, and tap Scan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -545,7 +661,7 @@ private fun UsbTabContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(usb.displayName, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "VID:0x${usb.vendorId.toString(16).uppercase()} PID:0x${usb.productId.toString(16).uppercase()} • ${if (usb.hasPermission) "Authorized" else "Permission needed"}",
+                                "VID:0x${usb.vendorId.toString(16).uppercase()} PID:0x${usb.productId.toString(16).uppercase()} • ${if (usb.hasPermission) "Authorized" else "Tap Authorize"}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -592,13 +708,7 @@ private fun SavedPrintersTabContent(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text("No Remembered Printers Yet", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Printers you connect via Wi-Fi or USB are automatically saved here for instant one-tap printing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         Button(onClick = onAddSystemDriver) {
                             Text("Enable Android Native Print Driver")
                         }
@@ -611,7 +721,7 @@ private fun SavedPrintersTabContent(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (printer.isDefault) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.surface
                         }
@@ -638,7 +748,7 @@ private fun SavedPrintersTabContent(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text(printer.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(printer.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         printer.endpointSummary,
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -685,7 +795,7 @@ private fun SavedPrintersTabContent(
                                 }
                             }
                             OutlinedButton(onClick = { onTest(printer) }) {
-                                Icon(Icons.Filled.NetworkCheck, contentDescription = "Ping printer", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.NetworkCheck, contentDescription = "Check status", modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Check Status")
                             }

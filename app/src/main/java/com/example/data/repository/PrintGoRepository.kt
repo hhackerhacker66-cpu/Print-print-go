@@ -21,7 +21,7 @@ class PrintGoRepository(
         val existing = when (printer.typeEnum) {
             PrinterConnectionType.WIFI -> printerDao.findWifiPrinter(printer.host, printer.port)
             PrinterConnectionType.USB -> printerDao.findUsbPrinter(printer.usbVendorId, printer.usbProductId)
-            PrinterConnectionType.SYSTEM -> null
+            PrinterConnectionType.SYSTEM -> printerDao.findSystemPrinter()
         }
         printerDao.clearDefaultFlags()
         val id = if (existing != null) {

@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.print.PrintJobInfo
 import com.example.data.db.PrintHistoryEntity
 import com.example.data.db.PrintJobStatus
 import com.example.data.db.PrinterConnectionType
@@ -32,12 +33,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 enum class LivePrintPhase {
     IDLE,
@@ -62,7 +66,8 @@ data class LivePrintState(
     val totalPages: Int = 1,
     val statusMessage: String = "",
     val errorMessage: String? = null,
-    val filePath: String = ""
+    val filePath: String = "",
+    val canFallbackToSystemPrint: Boolean = false
 )
 
 data class PendingPrintRequest(
@@ -71,12 +76,16 @@ data class PendingPrintRequest(
     val pdfFile: File,
     val pageCount: Int,
     val printer: SavedPrinterEntity,
-    val settings: PrintSettings
+    val settings: PrintSettings,
+    val useThermalEscPos: Boolean = false
 )
 
 /**
- * Live Printing Engine handling direct Wi-Fi IPP, Raw TCP 9100, USB OTG, and Android Native Print.
- * Provides live percentage, page tracking, Pause/Resume/Cancel/Retry, notifications, and Room logging.
+ * Rock-solid Live Printing Engine:
+ * - Android Native Print Spooler: opens OS Print dialog directly without modal blocking & monitors real PrintJob state.
+ * - Wi-Fi IPP 2.0: auto-discovers working IPP path (/ipp/print, /ipp/printer, /ipp, /) and auto-falls back from PDF to JPEG for consumer inkjets.
+ * - Wi-Fi Raw TCP 9100 & USB OTG: supports PJL/PDF and ESC/POS thermal raster streams.
+ * - One-tap fallback to Android System Print Spooler if any direct LAN/USB printer is unreachable.
  */
 class LivePrintEngine(
     private val context: Context,
@@ -107,21 +116,23 @@ class LivePrintEngine(
         jobName: String,
         documentType: String,
         printer: SavedPrinterEntity?,
-        settings: PrintSettings
+        settings: PrintSettings,
+        useThermalEscPos: Boolean = false
     ) {
         scope.launch {
             val targetPrinter = printer ?: repository.ensureSystemPrinterFallback()
+            val showBlockingPreparing = targetPrinter.typeEnum != PrinterConnectionType.SYSTEM
             _state.value = LivePrintState(
-                isVisible = true,
+                isVisible = showBlockingPreparing,
                 phase = LivePrintPhase.PREPARING,
                 jobName = jobName,
                 documentType = documentType,
                 printerName = targetPrinter.name,
                 printerEndpoint = targetPrinter.endpointSummary,
-                progressPercent = 5,
+                progressPercent = 8,
                 currentPage = 1,
                 totalPages = 1,
-                statusMessage = "Rendering print-ready PDF (${settings.paperSize.label})..."
+                statusMessage = "Preparing print-ready page (${settings.paperSize.label})..."
             )
             val pdfResult = withContext(Dispatchers.IO) {
                 renderBitmapToPdf(bitmap, jobName, settings)
@@ -135,7 +146,8 @@ class LivePrintEngine(
                             pdfFile = pdfFile,
                             pageCount = 1,
                             printer = targetPrinter,
-                            settings = settings
+                            settings = settings,
+                            useThermalEscPos = useThermalEscPos
                         )
                     )
                 },
@@ -146,7 +158,8 @@ class LivePrintEngine(
                         printerName = targetPrinter.name,
                         pageCount = 1,
                         filePath = "",
-                        error = ex.localizedMessage ?: "Failed to prepare printable page"
+                        error = ex.localizedMessage ?: "Failed to prepare printable page",
+                        canFallback = false
                     )
                 }
             )
@@ -159,7 +172,8 @@ class LivePrintEngine(
         documentType: String,
         printer: SavedPrinterEntity?,
         settings: PrintSettings,
-        knownPageCount: Int? = null
+        knownPageCount: Int? = null,
+        useThermalEscPos: Boolean = false
     ) {
         scope.launch {
             val targetPrinter = printer ?: repository.ensureSystemPrinterFallback()
@@ -174,9 +188,18 @@ class LivePrintEngine(
                     pdfFile = pdfFile,
                     pageCount = pageCount,
                     printer = targetPrinter,
-                    settings = settings
+                    settings = settings,
+                    useThermalEscPos = useThermalEscPos
                 )
             )
+        }
+    }
+
+    fun fallbackPrintViaAndroidSystem() {
+        val req = lastRequest ?: return
+        scope.launch {
+            val sysPrinter = repository.ensureSystemPrinterFallback()
+            executePrintRequest(req.copy(printer = sysPrinter, useThermalEscPos = false))
         }
     }
 
@@ -239,9 +262,6 @@ class LivePrintEngine(
     }
 
     fun dismiss() {
-        if (_state.value.phase == LivePrintPhase.PRINTING || _state.value.phase == LivePrintPhase.CONNECTING) {
-            return
-        }
         _state.update { it.copy(isVisible = false) }
     }
 
@@ -253,6 +273,12 @@ class LivePrintEngine(
 
         activeJob = scope.launch {
             val totalPages = request.pageCount.coerceAtLeast(1)
+
+            if (request.printer.typeEnum == PrinterConnectionType.SYSTEM) {
+                dispatchAndroidSystemPrint(request)
+                return@launch
+            }
+
             _state.value = LivePrintState(
                 isVisible = true,
                 phase = LivePrintPhase.CONNECTING,
@@ -265,20 +291,15 @@ class LivePrintEngine(
                 totalPages = totalPages,
                 statusMessage = "Connecting to ${request.printer.name}...",
                 errorMessage = null,
-                filePath = request.pdfFile.absolutePath
+                filePath = request.pdfFile.absolutePath,
+                canFallbackToSystemPrint = true
             )
 
             try {
                 when (request.printer.typeEnum) {
-                    PrinterConnectionType.SYSTEM -> {
-                        dispatchAndroidSystemPrint(request)
-                    }
-                    PrinterConnectionType.WIFI -> {
-                        dispatchWifiPrint(request)
-                    }
-                    PrinterConnectionType.USB -> {
-                        dispatchUsbPrint(request)
-                    }
+                    PrinterConnectionType.WIFI -> dispatchWifiPrint(request)
+                    PrinterConnectionType.USB -> dispatchUsbPrint(request)
+                    PrinterConnectionType.SYSTEM -> dispatchAndroidSystemPrint(request)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -289,56 +310,177 @@ class LivePrintEngine(
                     printerName = request.printer.name,
                     pageCount = totalPages,
                     filePath = request.pdfFile.absolutePath,
-                    error = ex.localizedMessage ?: "Unexpected printer communication failure"
+                    error = ex.localizedMessage ?: "Printer communication failed",
+                    canFallback = true
                 )
             }
         }
     }
 
+    /**
+     * Launches Android's native OS Print Spooler WITHOUT a blocking Compose dialog in front of it,
+     * then observes the real android.print.PrintJob state using thread-safe atomics and reports
+     * completion, cancellation, or error cleanly.
+     */
     private suspend fun dispatchAndroidSystemPrint(request: PendingPrintRequest) {
         val activity = activityProvider?.invoke()
-        if (activity == null) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
             markFailed(
                 request.jobName,
                 request.documentType,
                 request.printer.name,
                 request.pageCount,
                 request.pdfFile.absolutePath,
-                "Unable to attach to Android Print Spooler activity"
+                "Unable to attach to Android Print Spooler activity",
+                canFallback = false
             )
             return
         }
-        _state.update {
-            it.copy(
-                phase = LivePrintPhase.PRINTING,
-                progressPercent = 45,
-                statusMessage = "Handing document to Android Native Print Spooler..."
-            )
-        }
-        withContext(Dispatchers.Main) {
+
+        // Hide modal while Android's system print UI is in front so it never blocks user interaction
+        _state.value = LivePrintState(
+            isVisible = false,
+            phase = LivePrintPhase.PRINTING,
+            jobName = request.jobName,
+            documentType = request.documentType,
+            printerName = request.printer.name,
+            printerEndpoint = request.printer.endpointSummary,
+            progressPercent = 50,
+            currentPage = 1,
+            totalPages = request.pageCount,
+            statusMessage = "Select printer in Android Print Spooler...",
+            filePath = request.pdfFile.absolutePath,
+            canFallbackToSystemPrint = false
+        )
+
+        val adapterDone = AtomicBoolean(false)
+        val adapterWrote = AtomicBoolean(false)
+        val adapterError = AtomicReference<String?>(null)
+
+        val printJob = withContext(Dispatchers.Main) {
             AndroidNativePrintAdapter.launchSystemPrint(
                 activity = activity,
                 pdfFile = request.pdfFile,
                 jobName = request.jobName,
+                pageCount = request.pageCount,
                 settings = request.settings,
-                onComplete = {
-                    scope.launch {
-                        markCompleted(request, "Sent to Android Native Print Spooler")
-                    }
+                onAdapterFinished = { wrote ->
+                    if (wrote) adapterWrote.set(true)
+                    adapterDone.set(true)
                 },
                 onError = { err ->
-                    scope.launch {
-                        markFailed(
-                            request.jobName,
-                            request.documentType,
-                            request.printer.name,
-                            request.pageCount,
-                            request.pdfFile.absolutePath,
-                            err
-                        )
-                    }
+                    adapterError.set(err)
+                    adapterDone.set(true)
                 }
             )
+        }
+
+        if (printJob == null) {
+            markFailed(
+                request.jobName,
+                request.documentType,
+                request.printer.name,
+                request.pageCount,
+                request.pdfFile.absolutePath,
+                adapterError.get() ?: "Could not launch Android Print Spooler",
+                canFallback = false
+            )
+            return
+        }
+
+        // Wait for Android Print Spooler session to finish or transition PrintJob state
+        val deadline = System.currentTimeMillis() + 180_000L
+        var finishedAtMs: Long? = null
+
+        while (System.currentTimeMillis() < deadline && !cancelled) {
+            val info = runCatching { printJob.info }.getOrNull()
+            val stateCode = info?.state
+            val actualPrinter = info?.printerId?.localId?.takeIf { it.isNotBlank() } ?: request.printer.name
+
+            when (stateCode) {
+                PrintJobInfo.STATE_COMPLETED -> {
+                    markCompleted(
+                        request.copy(printer = request.printer.copy(name = actualPrinter)),
+                        "Printed via Android Print Spooler"
+                    )
+                    return
+                }
+                PrintJobInfo.STATE_QUEUED,
+                PrintJobInfo.STATE_STARTED,
+                PrintJobInfo.STATE_BLOCKED -> {
+                    if (adapterDone.get()) {
+                        markCompleted(
+                            request.copy(printer = request.printer.copy(name = actualPrinter)),
+                            "Sent to Android Print Spooler (${request.pageCount} pg)"
+                        )
+                        return
+                    }
+                }
+                PrintJobInfo.STATE_FAILED -> {
+                    markFailed(
+                        request.jobName,
+                        request.documentType,
+                        actualPrinter,
+                        request.pageCount,
+                        request.pdfFile.absolutePath,
+                        "Android Print Spooler reported a print failure",
+                        canFallback = false
+                    )
+                    return
+                }
+                PrintJobInfo.STATE_CANCELED -> {
+                    _state.update {
+                        it.copy(
+                            isVisible = true,
+                            phase = LivePrintPhase.CANCELLED,
+                            statusMessage = "Cancelled in Android Print Spooler"
+                        )
+                    }
+                    repository.recordPrintJob(
+                        PrintHistoryEntity(
+                            documentName = request.jobName,
+                            documentType = request.documentType,
+                            printerName = actualPrinter,
+                            pageCount = request.pageCount,
+                            status = PrintJobStatus.CANCELLED.name,
+                            statusDetail = "Cancelled in Android Print dialog",
+                            filePath = request.pdfFile.absolutePath
+                        )
+                    )
+                    return
+                }
+            }
+
+            if (adapterDone.get()) {
+                val err = adapterError.get()
+                if (err != null) {
+                    markFailed(
+                        request.jobName,
+                        request.documentType,
+                        actualPrinter,
+                        request.pageCount,
+                        request.pdfFile.absolutePath,
+                        err,
+                        canFallback = false
+                    )
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (finishedAtMs == null) finishedAtMs = now
+                // Allow Android spooler ~1.1s after onFinish() to emit COMPLETED/CANCELED/QUEUED
+                if (now - finishedAtMs >= 1100L) {
+                    if (adapterWrote.get()) {
+                        markCompleted(
+                            request.copy(printer = request.printer.copy(name = actualPrinter)),
+                            "Handed off to Android Print Spooler (${request.pageCount} pg)"
+                        )
+                    } else {
+                        _state.update { it.copy(isVisible = false, phase = LivePrintPhase.IDLE) }
+                    }
+                    return
+                }
+            }
+            delay(250)
         }
     }
 
@@ -351,16 +493,17 @@ class LivePrintEngine(
             it.copy(
                 phase = LivePrintPhase.PRINTING,
                 progressPercent = 15,
-                statusMessage = "Streaming via ${printer.protocolEnum.label} to ${printer.host}:${printer.port}..."
+                statusMessage = "Sending via ${printer.protocolEnum.label} to ${printer.host}:${printer.port}..."
             )
         }
 
         val result = withContext(Dispatchers.IO) {
             if (printer.protocolEnum == PrinterProtocol.IPP) {
-                streamViaIpp(
+                streamViaIppWithAutoFallback(
                     host = printer.host,
                     port = printer.port,
                     ippPath = printer.ippPath,
+                    pdfFile = request.pdfFile,
                     jobName = request.jobName,
                     pdfBytes = pdfBytes,
                     copies = request.settings.copies,
@@ -368,13 +511,17 @@ class LivePrintEngine(
                     totalPages = request.pageCount
                 )
             } else {
+                val payload = if (request.useThermalEscPos) {
+                    renderPdfToEscPosBytes(request.pdfFile)
+                } else {
+                    IppProtocolBuilder.buildPjlPdfPrefix(request.jobName, request.settings.copies, isGrayscale) +
+                        pdfBytes +
+                        IppProtocolBuilder.buildPjlSuffix()
+                }
                 streamViaRawSocket(
                     host = printer.host,
                     port = printer.port,
-                    jobName = request.jobName,
-                    pdfBytes = pdfBytes,
-                    copies = request.settings.copies,
-                    grayscale = isGrayscale,
+                    payload = payload,
                     totalPages = request.pageCount
                 )
             }
@@ -382,51 +529,66 @@ class LivePrintEngine(
 
         result.fold(
             onSuccess = { detail ->
-                if (printer.id > 0) {
-                    repository.updatePrinterStatus(printer.id, "Online • Last job OK")
-                }
+                if (printer.id > 0) repository.updatePrinterStatus(printer.id, "Online • Last job OK")
                 markCompleted(request, detail)
             },
             onFailure = { ex ->
                 if (!cancelled) {
-                    if (printer.id > 0) {
-                        repository.updatePrinterStatus(printer.id, "Unreachable")
+                    if (printer.id > 0) repository.updatePrinterStatus(printer.id, "Unreachable")
+                    if (request.settings.autoFallbackToSystemPrint && activityProvider?.invoke() != null) {
+                        _state.update {
+                            it.copy(
+                                phase = LivePrintPhase.CONNECTING,
+                                progressPercent = 35,
+                                statusMessage = "${printer.name} offline — auto-routing to Android Print Spooler..."
+                            )
+                        }
+                        delay(500)
+                        val sysPrinter = repository.ensureSystemPrinterFallback()
+                        dispatchAndroidSystemPrint(request.copy(printer = sysPrinter, useThermalEscPos = false))
+                    } else {
+                        markFailed(
+                            request.jobName,
+                            request.documentType,
+                            printer.name,
+                            request.pageCount,
+                            request.pdfFile.absolutePath,
+                            ex.localizedMessage ?: "Wi-Fi printer did not respond at ${printer.host}:${printer.port}",
+                            canFallback = true
+                        )
                     }
-                    markFailed(
-                        request.jobName,
-                        request.documentType,
-                        printer.name,
-                        request.pageCount,
-                        request.pdfFile.absolutePath,
-                        ex.localizedMessage ?: "Wi-Fi printer did not respond at ${printer.host}:${printer.port}"
-                    )
                 }
             }
         )
     }
 
     private suspend fun dispatchUsbPrint(request: PendingPrintRequest) {
-        val pdfBytes = withContext(Dispatchers.IO) { request.pdfFile.readBytes() }
         val printer = request.printer
         val isGrayscale = request.settings.colorMode == ColorMode.BLACK_AND_WHITE
-        val pjlPayload = IppProtocolBuilder.buildPjlPdfPrefix(
-            request.jobName,
-            request.settings.copies,
-            isGrayscale
-        ) + pdfBytes + IppProtocolBuilder.buildPjlSuffix()
 
         _state.update {
             it.copy(
                 phase = LivePrintPhase.PRINTING,
                 progressPercent = 18,
-                statusMessage = "Sending direct USB OTG print stream..."
+                statusMessage = "Encoding direct USB OTG print stream..."
             )
+        }
+
+        val payload = withContext(Dispatchers.IO) {
+            if (request.useThermalEscPos) {
+                renderPdfToEscPosBytes(request.pdfFile)
+            } else {
+                val pdfBytes = request.pdfFile.readBytes()
+                IppProtocolBuilder.buildPjlPdfPrefix(request.jobName, request.settings.copies, isGrayscale) +
+                    pdfBytes +
+                    IppProtocolBuilder.buildPjlSuffix()
+            }
         }
 
         val result = usbPrinterManager.sendBytesToUsbPrinter(
             vendorId = printer.usbVendorId,
             productId = printer.usbProductId,
-            payload = pjlPayload,
+            payload = payload,
             isPaused = { paused },
             isCancelled = { cancelled },
             onProgress = { fraction ->
@@ -436,52 +598,135 @@ class LivePrintEngine(
 
         result.fold(
             onSuccess = {
-                if (printer.id > 0) {
-                    repository.updatePrinterStatus(printer.id, "USB Ready • Last job OK")
-                }
+                if (printer.id > 0) repository.updatePrinterStatus(printer.id, "USB Ready • Last job OK")
                 markCompleted(request, "Printed via direct USB OTG")
             },
             onFailure = { ex ->
                 if (!cancelled) {
-                    markFailed(
-                        request.jobName,
-                        request.documentType,
-                        printer.name,
-                        request.pageCount,
-                        request.pdfFile.absolutePath,
-                        ex.localizedMessage ?: "USB OTG printer transfer failed"
-                    )
+                    val isPermissionPending = ex is SecurityException
+                    if (!isPermissionPending && request.settings.autoFallbackToSystemPrint && activityProvider?.invoke() != null) {
+                        _state.update {
+                            it.copy(
+                                phase = LivePrintPhase.CONNECTING,
+                                progressPercent = 35,
+                                statusMessage = "USB printer unavailable — auto-routing to Android Print Spooler..."
+                            )
+                        }
+                        delay(500)
+                        val sysPrinter = repository.ensureSystemPrinterFallback()
+                        dispatchAndroidSystemPrint(request.copy(printer = sysPrinter, useThermalEscPos = false))
+                    } else {
+                        markFailed(
+                            request.jobName,
+                            request.documentType,
+                            printer.name,
+                            request.pageCount,
+                            request.pdfFile.absolutePath,
+                            ex.localizedMessage ?: "USB OTG printer transfer failed",
+                            canFallback = true
+                        )
+                    }
                 }
             }
         )
     }
 
-    private suspend fun streamViaIpp(
+    private suspend fun streamViaIppWithAutoFallback(
         host: String,
         port: Int,
         ippPath: String,
+        pdfFile: File,
         jobName: String,
         pdfBytes: ByteArray,
         copies: Int,
         grayscale: Boolean,
         totalPages: Int
+    ): Result<String> {
+        val paths = listOf(ippPath, "/ipp/print", "/ipp/printer", "/ipp", "/")
+            .map { if (it.startsWith("/")) it else "/$it" }
+            .distinct()
+
+        var lastError: Throwable = IllegalStateException("No reachable IPP endpoint at $host:$port")
+        for (path in paths) {
+            val attempt = sendSingleIppJob(
+                host = host,
+                port = port,
+                path = path,
+                jobName = jobName,
+                documentFormat = "application/pdf",
+                documentBytes = pdfBytes,
+                copies = copies,
+                grayscale = grayscale,
+                totalPages = totalPages
+            )
+            if (attempt.isSuccess) return attempt
+
+            val errMsg = attempt.exceptionOrNull()?.message.orEmpty()
+            // If printer rejected PDF format (0x040A), automatically rasterize ALL pages to JPEG & send via IPP!
+            if (errMsg.contains("0x40a", ignoreCase = true) || errMsg.contains("Format unsupported", ignoreCase = true)) {
+                val jpegPages = renderAllPdfPagesToJpegs(pdfFile, grayscale)
+                if (jpegPages.isNotEmpty()) {
+                    var allPagesOk = true
+                    var lastPageResult: Result<String> = Result.failure(lastError)
+                    for ((idx, pageBytes) in jpegPages.withIndex()) {
+                        if (cancelled) return Result.failure(IllegalStateException("Cancelled by user"))
+                        val pageTitle = if (jpegPages.size == 1) "$jobName (JPEG)" else "$jobName (Page ${idx + 1}/${jpegPages.size})"
+                        lastPageResult = sendSingleIppJob(
+                            host = host,
+                            port = port,
+                            path = path,
+                            jobName = pageTitle,
+                            documentFormat = "image/jpeg",
+                            documentBytes = pageBytes,
+                            copies = copies,
+                            grayscale = grayscale,
+                            totalPages = jpegPages.size
+                        )
+                        if (lastPageResult.isFailure) {
+                            allPagesOk = false
+                            break
+                        }
+                    }
+                    if (allPagesOk) {
+                        return Result.success("Printed ${jpegPages.size} page(s) via IPP JPEG auto-compatibility at $path")
+                    }
+                }
+            }
+            lastError = attempt.exceptionOrNull() ?: lastError
+            // Only retry alternate paths on HTTP 404/405
+            if (!errMsg.contains("HTTP 404") && !errMsg.contains("HTTP 405")) {
+                break
+            }
+        }
+        return Result.failure(lastError)
+    }
+
+    private suspend fun sendSingleIppJob(
+        host: String,
+        port: Int,
+        path: String,
+        jobName: String,
+        documentFormat: String,
+        documentBytes: ByteArray,
+        copies: Int,
+        grayscale: Boolean,
+        totalPages: Int
     ): Result<String> = runCatching {
-        val cleanPath = if (ippPath.startsWith("/")) ippPath else "/$ippPath"
         val header = IppProtocolBuilder.buildPrintJobHeader(
-            printerUri = "ipp://$host:$port$cleanPath",
+            printerUri = "ipp://$host:$port$path",
             jobName = jobName,
-            documentFormat = "application/pdf",
+            documentFormat = documentFormat,
             copies = copies,
             grayscale = grayscale
         )
-        val combined = ByteArray(header.size + pdfBytes.size)
+        val combined = ByteArray(header.size + documentBytes.size)
         System.arraycopy(header, 0, combined, 0, header.size)
-        System.arraycopy(pdfBytes, 0, combined, header.size, pdfBytes.size)
+        System.arraycopy(documentBytes, 0, combined, header.size, documentBytes.size)
 
-        val url = URL("http://$host:$port$cleanPath")
+        val url = URL("http://$host:$port$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 6000
+            connectTimeout = 5000
             readTimeout = 12000
             doOutput = true
             setFixedLengthStreamingMode(combined.size)
@@ -508,13 +753,13 @@ class LivePrintEngine(
                 ByteArray(0)
             }
             if (code !in 200..299) {
-                error("IPP printer returned HTTP $code")
+                error("IPP printer returned HTTP $code at $path")
             }
             val parsed = IppProtocolBuilder.parseIppResponse(responseBytes)
             if (!parsed.isSuccess) {
                 error(parsed.statusLabel)
             }
-            "IPP Print-Job accepted (${parsed.statusLabel})"
+            "Accepted by IPP printer at $path (${parsed.statusLabel})"
         } finally {
             conn.disconnect()
         }
@@ -523,19 +768,12 @@ class LivePrintEngine(
     private suspend fun streamViaRawSocket(
         host: String,
         port: Int,
-        jobName: String,
-        pdfBytes: ByteArray,
-        copies: Int,
-        grayscale: Boolean,
+        payload: ByteArray,
         totalPages: Int
     ): Result<String> = runCatching {
-        val payload = IppProtocolBuilder.buildPjlPdfPrefix(jobName, copies, grayscale) +
-            pdfBytes +
-            IppProtocolBuilder.buildPjlSuffix()
-
         Socket().use { socket ->
             socket.soTimeout = 10000
-            socket.connect(InetSocketAddress(host, port), 5000)
+            socket.connect(InetSocketAddress(host, port), 4500)
             BufferedOutputStream(socket.getOutputStream()).use { out ->
                 val chunk = 8192
                 var offset = 0
@@ -551,6 +789,63 @@ class LivePrintEngine(
             }
         }
         "Streamed ${payload.size / 1024} KB directly to $host:$port"
+    }
+
+    private fun renderAllPdfPagesToJpegs(pdfFile: File, grayscale: Boolean): List<ByteArray> {
+        return runCatching {
+            val pages = mutableListOf<ByteArray>()
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    for (i in 0 until renderer.pageCount) {
+                        renderer.openPage(i).use { page ->
+                            val bmp = Bitmap.createBitmap(1240, 1754, Bitmap.Config.ARGB_8888)
+                            Canvas(bmp).drawColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            val finalBmp = if (grayscale) {
+                                val g = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+                                val p = Paint().apply {
+                                    colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+                                }
+                                Canvas(g).drawBitmap(bmp, 0f, 0f, p)
+                                bmp.recycle()
+                                g
+                            } else bmp
+                            val baos = ByteArrayOutputStream()
+                            finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+                            finalBmp.recycle()
+                            pages.add(baos.toByteArray())
+                        }
+                    }
+                }
+            }
+            pages
+        }.getOrDefault(emptyList())
+    }
+
+    private fun renderPdfToEscPosBytes(pdfFile: File): ByteArray {
+        val baos = ByteArrayOutputStream()
+        ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                for (i in 0 until renderer.pageCount) {
+                    renderer.openPage(i).use { page ->
+                        val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                        val w = 576
+                        val h = (w * ratio).toInt().coerceIn(64, 2400)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val esc = EscPosRasterEncoder.encodeBitmapToEscPos(
+                            source = bmp,
+                            printerWidthPx = 576,
+                            cutPaper = (i == renderer.pageCount - 1)
+                        )
+                        bmp.recycle()
+                        baos.write(esc)
+                    }
+                }
+            }
+        }
+        return baos.toByteArray()
     }
 
     private fun updateTransmissionProgress(fraction: Float, totalPages: Int, transport: String) {
@@ -570,12 +865,15 @@ class LivePrintEngine(
     private suspend fun markCompleted(request: PendingPrintRequest, detail: String) {
         _state.update {
             it.copy(
+                isVisible = true,
                 phase = LivePrintPhase.COMPLETED,
                 progressPercent = 100,
                 currentPage = request.pageCount,
                 totalPages = request.pageCount,
+                printerName = request.printer.name,
                 statusMessage = detail,
-                errorMessage = null
+                errorMessage = null,
+                canFallbackToSystemPrint = false
             )
         }
         repository.recordPrintJob(
@@ -598,13 +896,16 @@ class LivePrintEngine(
         printerName: String,
         pageCount: Int,
         filePath: String,
-        error: String
+        error: String,
+        canFallback: Boolean
     ) {
         _state.update {
             it.copy(
+                isVisible = true,
                 phase = LivePrintPhase.ERROR,
-                statusMessage = "Printer error occurred",
-                errorMessage = error
+                statusMessage = "Printer connection or transfer failed",
+                errorMessage = error,
+                canFallbackToSystemPrint = canFallback
             )
         }
         repository.recordPrintJob(
@@ -634,7 +935,7 @@ class LivePrintEngine(
         val canvas: Canvas = page.canvas
         canvas.drawColor(Color.WHITE)
 
-        val margin = 18f
+        val margin = 16f
         val availW = pageWidth - margin * 2
         val availH = pageHeight - margin * 2
         val scale = minOf(availW / bitmap.width.toFloat(), availH / bitmap.height.toFloat())
@@ -645,8 +946,7 @@ class LivePrintEngine(
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (settings.colorMode == ColorMode.BLACK_AND_WHITE) {
-            val cm = ColorMatrix().apply { setSaturation(0f) }
-            paint.colorFilter = ColorMatrixColorFilter(cm)
+            paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
         }
         canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
         doc.finishPage(page)

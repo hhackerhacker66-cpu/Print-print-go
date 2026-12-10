@@ -73,12 +73,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.db.SavedPrinterEntity
+import com.example.data.prefs.PrintSettings
 import com.example.engine.studio.BackgroundEditMode
 import com.example.engine.studio.BitmapIoHelper
 import com.example.engine.studio.CropAspectPreset
 import com.example.engine.studio.PhotoEditParams
 import com.example.engine.studio.PhotoEditorEngine
 import com.example.engine.studio.PhotoFilter
+import com.example.ui.components.ActivePrinterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,7 +90,10 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PhotoEditorScreen(
+    defaultPrinter: SavedPrinterEntity?,
+    settings: PrintSettings,
     onPrintBitmap: (Bitmap, String, String) -> Unit,
+    onSwitchPrinter: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -176,6 +182,14 @@ fun PhotoEditorScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                ActivePrinterBar(
+                    printer = defaultPrinter,
+                    settings = settings,
+                    onSwitchPrinter = onSwitchPrinter
+                )
+            }
+
             if (sourceBitmap == null) {
                 item {
                     Card(

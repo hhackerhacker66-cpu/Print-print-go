@@ -59,5 +59,6 @@ data class PrintSettings(
     val wifiDefaultPort: Int = 9100,
     val preferIppProtocol: Boolean = true,
     val usbAutoDetect: Boolean = true,
+    val autoFallbackToSystemPrint: Boolean = true,
     val copies: Int = 1
 )

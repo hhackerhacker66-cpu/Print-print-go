@@ -72,6 +72,7 @@ fun LivePrintModal(
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    onFallbackSystemPrint: () -> Unit,
     onDismiss: () -> Unit
 ) {
     if (!state.isVisible) return
@@ -107,7 +108,6 @@ fun LivePrintModal(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Status Pill
                 val (pillBg, pillText, pillLabel) = when (state.phase) {
                     LivePrintPhase.COMPLETED -> Triple(StatusSuccess.copy(alpha = 0.14f), StatusSuccess, "PRINT COMPLETED")
                     LivePrintPhase.ERROR -> Triple(StatusError.copy(alpha = 0.14f), StatusError, "PRINTER ERROR")
@@ -120,10 +120,7 @@ fun LivePrintModal(
                     )
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = pillBg
-                ) {
+                Surface(shape = CircleShape, color = pillBg) {
                     Text(
                         text = pillLabel,
                         style = MaterialTheme.typography.labelSmall,
@@ -133,20 +130,18 @@ fun LivePrintModal(
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Animated Printing Symbol
                 AnimatedPrinterSymbol(
                     phase = state.phase,
                     primaryColor = MaterialTheme.colorScheme.primary,
                     accentColor = MaterialTheme.colorScheme.secondary,
                     surfaceVariant = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(118.dp)
+                    modifier = Modifier.size(114.dp)
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Live Percentage & Page Counter
                 Text(
                     text = "${state.progressPercent}%",
                     style = MaterialTheme.typography.displaySmall.copy(fontFamily = MonoFontFamily),
@@ -163,7 +158,7 @@ fun LivePrintModal(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 LinearProgressIndicator(
                     progress = { animatedProgress },
@@ -183,7 +178,6 @@ fun LivePrintModal(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Job metadata block
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -213,9 +207,8 @@ fun LivePrintModal(
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Controls: Pause/Resume, Cancel, Retry, Done
                 when (state.phase) {
                     LivePrintPhase.PREPARING,
                     LivePrintPhase.CONNECTING,
@@ -275,27 +268,39 @@ fun LivePrintModal(
 
                     LivePrintPhase.ERROR,
                     LivePrintPhase.CANCELLED -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = onRetry,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_print_retry_btn")
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Retry printing", modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Retry")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.canFallbackToSystemPrint) {
+                                Button(
+                                    onClick = onFallbackSystemPrint,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("live_print_fallback_os_btn")
+                                ) {
+                                    Text("Print via Android Print Spooler")
+                                }
                             }
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_print_close_btn")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Close")
+                                FilledTonalButton(
+                                    onClick = onRetry,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("live_print_retry_btn")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Retry printing", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Retry")
+                                }
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("live_print_close_btn")
+                                ) {
+                                    Text("Close")
+                                }
                             }
                         }
                     }

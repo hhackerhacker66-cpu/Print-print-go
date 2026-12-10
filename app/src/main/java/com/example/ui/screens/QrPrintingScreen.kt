@@ -66,12 +66,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.db.SavedPrinterEntity
+import com.example.data.prefs.PrintSettings
 import com.example.engine.pdf.PdfFileInfo
 import com.example.engine.pdf.PdfToolsEngine
 import com.example.engine.qr.QrPlacement
 import com.example.engine.qr.QrSheetConfig
 import com.example.engine.qr.QrStudioEngine
 import com.example.engine.studio.BitmapIoHelper
+import com.example.ui.components.ActivePrinterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,8 +84,11 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QrPrintingScreen(
+    defaultPrinter: SavedPrinterEntity?,
+    settings: PrintSettings,
     onPrintBitmap: (Bitmap, String, String) -> Unit,
     onPrintPdf: (File, String, String, Int) -> Unit,
+    onSwitchPrinter: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -250,6 +256,14 @@ fun QrPrintingScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item {
+                    ActivePrinterBar(
+                        printer = defaultPrinter,
+                        settings = settings,
+                        onSwitchPrinter = onSwitchPrinter
+                    )
+                }
+
                 // QR Input / Upload & Scan Card
                 item {
                     Card(
