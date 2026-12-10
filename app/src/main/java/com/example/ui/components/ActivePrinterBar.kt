@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Usb
@@ -34,10 +35,11 @@ import com.example.data.db.PrinterConnectionType
 import com.example.data.db.SavedPrinterEntity
 import com.example.data.prefs.PrintSettings
 import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 
 /**
- * Reusable live printer target bar displayed at the top of printing studios
- * so users always see which printer receives their job and can switch in 1 tap.
+ * Reusable live direct-printer bar displayed at the top of printing studios
+ * so users always see their active Wi-Fi/USB printer and can connect or switch in 1 tap.
  */
 @Composable
 fun ActivePrinterBar(
@@ -46,6 +48,9 @@ fun ActivePrinterBar(
     onSwitchPrinter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val directPrinter = printer?.takeIf { it.typeEnum != PrinterConnectionType.SYSTEM }
+    val isConnected = directPrinter != null
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -53,7 +58,11 @@ fun ActivePrinterBar(
             .clickable(onClick = onSwitchPrinter)
             .testTag("active_printer_bar"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        color = if (isConnected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        }
     ) {
         Row(
             modifier = Modifier
@@ -68,18 +77,18 @@ fun ActivePrinterBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(11.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = when (printer?.typeEnum) {
+                        imageVector = when (directPrinter?.typeEnum) {
                             PrinterConnectionType.WIFI -> Icons.Filled.Wifi
                             PrinterConnectionType.USB -> Icons.Filled.Usb
                             else -> Icons.Filled.Print
                         },
-                        contentDescription = "Active printer type",
+                        contentDescription = "Direct printer connection",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -91,11 +100,11 @@ fun ActivePrinterBar(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(StatusSuccess)
+                                .background(if (isConnected) StatusSuccess else StatusWarning)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = printer?.name ?: "Android Native Print Driver",
+                            text = directPrinter?.name ?: "No Direct Printer Connected",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -103,7 +112,11 @@ fun ActivePrinterBar(
                         )
                     }
                     Text(
-                        text = "${settings.paperSize.name} • ${settings.colorMode.label} • ${settings.copies}x",
+                        text = if (directPrinter != null) {
+                            "${directPrinter.endpointSummary} • ${settings.paperSize.name} • ${settings.colorMode.label}"
+                        } else {
+                            "Tap Connect to pair a Wi-Fi IPP/9100 or USB OTG printer"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -114,23 +127,23 @@ fun ActivePrinterBar(
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface
+                color = if (isConnected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        Icons.Filled.SwapHoriz,
-                        contentDescription = "Switch printer",
-                        tint = MaterialTheme.colorScheme.primary,
+                        imageVector = if (isConnected) Icons.Filled.SwapHoriz else Icons.Filled.Link,
+                        contentDescription = if (isConnected) "Switch printer" else "Connect printer",
+                        tint = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Switch",
+                        text = if (isConnected) "Switch" else "Connect",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }

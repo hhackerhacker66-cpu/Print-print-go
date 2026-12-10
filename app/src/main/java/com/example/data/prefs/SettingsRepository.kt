@@ -30,7 +30,6 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val THEME_STYLE = stringPreferencesKey("theme_style")
-        val DARK_MODE = booleanPreferencesKey("dark_mode")
         val PAPER_SIZE = stringPreferencesKey("paper_size")
         val PRINT_QUALITY = stringPreferencesKey("print_quality")
         val COLOR_MODE = stringPreferencesKey("color_mode")
@@ -39,7 +38,6 @@ class SettingsRepository(private val context: Context) {
         val WIFI_DEFAULT_PORT = intPreferencesKey("wifi_default_port")
         val PREFER_IPP = booleanPreferencesKey("prefer_ipp")
         val USB_AUTO_DETECT = booleanPreferencesKey("usb_auto_detect")
-        val AUTO_FALLBACK_SYSTEM = booleanPreferencesKey("auto_fallback_system")
         val COPIES = intPreferencesKey("copies")
     }
 
@@ -48,7 +46,6 @@ class SettingsRepository(private val context: Context) {
             themeStyle = prefs[Keys.THEME_STYLE]?.let {
                 runCatching { AppThemeStyle.valueOf(it) }.getOrNull()
             } ?: AppThemeStyle.MODERN_BLUE,
-            darkMode = prefs[Keys.DARK_MODE] ?: false,
             paperSize = prefs[Keys.PAPER_SIZE]?.let {
                 runCatching { PaperSize.valueOf(it) }.getOrNull()
             } ?: PaperSize.A4,
@@ -65,17 +62,12 @@ class SettingsRepository(private val context: Context) {
             wifiDefaultPort = prefs[Keys.WIFI_DEFAULT_PORT] ?: 9100,
             preferIppProtocol = prefs[Keys.PREFER_IPP] ?: true,
             usbAutoDetect = prefs[Keys.USB_AUTO_DETECT] ?: true,
-            autoFallbackToSystemPrint = prefs[Keys.AUTO_FALLBACK_SYSTEM] ?: true,
             copies = (prefs[Keys.COPIES] ?: 1).coerceIn(1, 50)
         )
     }
 
     suspend fun updateTheme(style: AppThemeStyle) {
         context.printGoDataStore.edit { it[Keys.THEME_STYLE] = style.name }
-    }
-
-    suspend fun updateDarkMode(enabled: Boolean) {
-        context.printGoDataStore.edit { it[Keys.DARK_MODE] = enabled }
     }
 
     suspend fun updatePaperSize(paperSize: PaperSize) {
@@ -108,10 +100,6 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateUsbAutoDetect(enabled: Boolean) {
         context.printGoDataStore.edit { it[Keys.USB_AUTO_DETECT] = enabled }
-    }
-
-    suspend fun updateAutoFallbackToSystem(enabled: Boolean) {
-        context.printGoDataStore.edit { it[Keys.AUTO_FALLBACK_SYSTEM] = enabled }
     }
 
     suspend fun updateCopies(copies: Int) {

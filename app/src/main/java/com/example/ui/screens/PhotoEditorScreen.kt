@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.db.SavedPrinterEntity
@@ -82,6 +84,8 @@ import com.example.engine.studio.PhotoEditParams
 import com.example.engine.studio.PhotoEditorEngine
 import com.example.engine.studio.PhotoFilter
 import com.example.ui.components.ActivePrinterBar
+import com.example.ui.components.InteractivePhotoCropper
+import com.example.ui.components.NormalizedCropRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,9 +104,12 @@ fun PhotoEditorScreen(
     val scope = rememberCoroutineScope()
 
     var sourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var rotatedForCrop by remember { mutableStateOf<Bitmap?>(null) }
     var editedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var params by remember { mutableStateOf(PhotoEditParams()) }
+    var cropRect by remember { mutableStateOf(NormalizedCropRect()) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var showFinalCroppedPreview by remember { mutableStateOf(false) }
     var resizeWText by remember { mutableStateOf("") }
     var resizeHText by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -116,13 +123,22 @@ fun PhotoEditorScreen(
                     onSuccess = { bmp ->
                         sourceBitmap = bmp
                         params = PhotoEditParams()
+                        cropRect = NormalizedCropRect()
+                        showFinalCroppedPreview = false
                         resizeWText = bmp.width.toString()
                         resizeHText = bmp.height.toString()
-                        feedback = "Loaded ${bmp.width} × ${bmp.height} px"
+                        feedback = "Loaded ${bmp.width} × ${bmp.height} px — drag crop handles on preview"
                     },
                     onFailure = { feedback = it.localizedMessage }
                 )
             }
+        }
+    }
+
+    LaunchedEffect(sourceBitmap, params.rotation90Steps, params.fineRotationDeg, params.flipHorizontal, params.flipVertical) {
+        val src = sourceBitmap ?: return@LaunchedEffect
+        rotatedForCrop = withContext(Dispatchers.Default) {
+            PhotoEditorEngine.rotateAndFlipOnly(src, params)
         }
     }
 
@@ -154,7 +170,10 @@ fun PhotoEditorScreen(
                 },
                 actions = {
                     if (sourceBitmap != null) {
-                        IconButton(onClick = { params = PhotoEditParams() }) {
+                        IconButton(onClick = {
+                            params = PhotoEditParams()
+                            cropRect = NormalizedCropRect()
+                        }) {
                             Icon(Icons.Filled.RestartAlt, contentDescription = "Reset edits")
                         }
                     }
@@ -209,10 +228,10 @@ fun PhotoEditorScreen(
                                 modifier = Modifier.size(56.dp)
                             )
                             Spacer(Modifier.height(12.dp))
-                            Text("Studio Photo Editor", style = MaterialTheme.typography.titleLarge)
+                            Text("Studio Photo Editor", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Crop, resize, rotate, adjust brightness & contrast, apply print filters, replace backgrounds, save to gallery, and print directly.",
+                                "Interactive touch-drag photo cropping directly on the preview, resize, rotate, brightness & contrast, studio filters, background editing, save, and direct print.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -229,30 +248,87 @@ fun PhotoEditorScreen(
                     }
                 }
             } else {
-                // Live Preview
+                // Live Interactive Cropper (on Crop tab) OR Full Edited Output Preview
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            editedBitmap?.let { bmp ->
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Edited photo preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1.15f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Output: ${bmp.width} × ${bmp.height} px • Filter: ${params.filter.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            val useInteractiveCropper = activeTab == 0 && !showFinalCroppedPreview && rotatedForCrop != null
+                            if (useInteractiveCropper) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Interactive Visual Crop Preview",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    OutlinedButton(onClick = { showFinalCroppedPreview = true }) {
+                                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Result")
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                rotatedForCrop?.let { cropSource ->
+                                    InteractivePhotoCropper(
+                                        bitmap = cropSource,
+                                        cropRect = cropRect,
+                                        onCropChange = { nextRect ->
+                                            cropRect = nextRect
+                                            params = params.copy(
+                                                cropLeft = nextRect.left,
+                                                cropTop = nextRect.top,
+                                                cropRight = (1f - nextRect.right).coerceIn(0f, 0.90f),
+                                                cropBottom = (1f - nextRect.bottom).coerceIn(0f, 0.90f)
+                                            )
+                                        },
+                                        aspectRatio = params.cropPreset.ratio,
+                                        badgeLabel = params.cropPreset.label
+                                    )
+                                }
+                            } else {
+                                if (activeTab == 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Cropped & Edited Result",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        FilledTonalButton(onClick = { showFinalCroppedPreview = false }) {
+                                            Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Adjust Crop")
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                editedBitmap?.let { bmp ->
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Edited photo preview",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1.15f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Output: ${bmp.width} × ${bmp.height} px • Filter: ${params.filter.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -265,7 +341,10 @@ fun PhotoEditorScreen(
                         tabs.forEachIndexed { idx, label ->
                             Tab(
                                 selected = activeTab == idx,
-                                onClick = { activeTab = idx },
+                                onClick = {
+                                    activeTab = idx
+                                    if (idx == 0) showFinalCroppedPreview = false
+                                },
                                 text = { Text(label) }
                             )
                         }
@@ -284,32 +363,59 @@ fun PhotoEditorScreen(
                         ) {
                             when (activeTab) {
                                 0 -> {
-                                    Text("Aspect Ratio Preset", style = MaterialTheme.typography.titleSmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Aspect Ratio Preset", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        OutlinedButton(onClick = {
+                                            cropRect = NormalizedCropRect()
+                                            params = params.copy(
+                                                cropPreset = CropAspectPreset.ORIGINAL,
+                                                cropLeft = 0f,
+                                                cropTop = 0f,
+                                                cropRight = 0f,
+                                                cropBottom = 0f
+                                            )
+                                        }) {
+                                            Text("Reset Crop")
+                                        }
+                                    }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         CropAspectPreset.entries.forEach { preset ->
                                             FilterChip(
                                                 selected = params.cropPreset == preset,
-                                                onClick = { params = params.copy(cropPreset = preset) },
+                                                onClick = {
+                                                    val bmp = rotatedForCrop
+                                                    val snapped = if (bmp != null) {
+                                                        NormalizedCropRect.centeredForAspect(bmp.width, bmp.height, preset.ratio)
+                                                    } else {
+                                                        NormalizedCropRect()
+                                                    }
+                                                    cropRect = snapped
+                                                    params = params.copy(
+                                                        cropPreset = preset,
+                                                        cropLeft = snapped.left,
+                                                        cropTop = snapped.top,
+                                                        cropRight = (1f - snapped.right).coerceIn(0f, 0.90f),
+                                                        cropBottom = (1f - snapped.bottom).coerceIn(0f, 0.90f)
+                                                    )
+                                                    showFinalCroppedPreview = false
+                                                },
                                                 label = { Text(preset.label) }
                                             )
                                         }
                                     }
-                                    LabeledSlider("Trim Left (${(params.cropLeft * 100).roundToInt()}%)", params.cropLeft, 0f..0.4f) {
-                                        params = params.copy(cropLeft = it)
-                                    }
-                                    LabeledSlider("Trim Right (${(params.cropRight * 100).roundToInt()}%)", params.cropRight, 0f..0.4f) {
-                                        params = params.copy(cropRight = it)
-                                    }
-                                    LabeledSlider("Trim Top (${(params.cropTop * 100).roundToInt()}%)", params.cropTop, 0f..0.4f) {
-                                        params = params.copy(cropTop = it)
-                                    }
-                                    LabeledSlider("Trim Bottom (${(params.cropBottom * 100).roundToInt()}%)", params.cropBottom, 0f..0.4f) {
-                                        params = params.copy(cropBottom = it)
-                                    }
+                                    Text(
+                                        "Drag any corner handle on the photo above to resize, or drag inside the frame to move it.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
 
                                 1 -> {
-                                    Text("Rotate & Flip", style = MaterialTheme.typography.titleSmall)
+                                    Text("Rotate & Flip", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilledTonalButton(onClick = {
                                             params = params.copy(rotation90Steps = (params.rotation90Steps + 270) % 360)
@@ -338,7 +444,7 @@ fun PhotoEditorScreen(
                                         params = params.copy(fineRotationDeg = it)
                                     }
 
-                                    Text("Resize Output (px)", style = MaterialTheme.typography.titleSmall)
+                                    Text("Resize Output (px)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         OutlinedTextField(
                                             value = resizeWText,
@@ -390,7 +496,7 @@ fun PhotoEditorScreen(
                                 }
 
                                 3 -> {
-                                    Text("Studio Print Filters", style = MaterialTheme.typography.titleSmall)
+                                    Text("Studio Print Filters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -406,7 +512,7 @@ fun PhotoEditorScreen(
                                 }
 
                                 4 -> {
-                                    Text("Background Editing Mode", style = MaterialTheme.typography.titleSmall)
+                                    Text("Background Editing Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         BackgroundEditMode.entries.forEach { mode ->
                                             FilterChip(
@@ -451,7 +557,7 @@ fun PhotoEditorScreen(
                     }
                 }
 
-                // Save & Print Actions
+                // Save & Direct Print Actions
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

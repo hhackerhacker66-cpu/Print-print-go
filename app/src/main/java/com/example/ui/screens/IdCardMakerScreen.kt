@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
@@ -41,13 +43,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +65,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.db.SavedPrinterEntity
@@ -69,7 +75,10 @@ import com.example.engine.studio.IdCardConfig
 import com.example.engine.studio.IdCardPreset
 import com.example.engine.studio.IdCardStudioEngine
 import com.example.engine.studio.IdCardTemplate
+import com.example.engine.studio.PassportStudioEngine
 import com.example.ui.components.ActivePrinterBar
+import com.example.ui.components.InteractivePhotoCropper
+import com.example.ui.components.NormalizedCropRect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,14 +98,28 @@ fun IdCardMakerScreen(
 
     var frontBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var backBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var frontCropRect by remember { mutableStateOf(NormalizedCropRect()) }
+    var backCropRect by remember { mutableStateOf(NormalizedCropRect()) }
+    var previewTab by remember { mutableIntStateOf(0) } // 0 = A4 Sheet, 1 = Crop Front, 2 = Crop Back
     var sheetPreview by remember { mutableStateOf<Bitmap?>(null) }
     var config by remember { mutableStateOf(IdCardConfig()) }
     var customWText by remember { mutableStateOf("85.6") }
     var customHText by remember { mutableStateOf("54.0") }
     var feedback by remember { mutableStateOf<String?>(null) }
 
+    val cardAspect = remember(config.activeWidthMm, config.activeHeightMm) {
+        (config.activeWidthMm / config.activeHeightMm.coerceAtLeast(1f)).coerceIn(0.45f, 2.5f)
+    }
+
     val maxPairs = remember(config.activeWidthMm, config.activeHeightMm, config.template) {
         IdCardStudioEngine.calculateMaxPairsOnA4(config.activeWidthMm, config.activeHeightMm, config.template)
+    }
+
+    val rotatedFront = remember(frontBitmap, config.frontRotation) {
+        frontBitmap?.let { PassportStudioEngine.rotateBitmapIfNeeded(it, config.frontRotation) }
+    }
+    val rotatedBack = remember(backBitmap, config.backRotation) {
+        backBitmap?.let { PassportStudioEngine.rotateBitmapIfNeeded(it, config.backRotation) }
     }
 
     val frontPicker = rememberLauncherForActivityResult(
@@ -104,9 +127,12 @@ fun IdCardMakerScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                BitmapIoHelper.loadBitmapFromUri(context, uri, 1200).onSuccess {
-                    frontBitmap = it
-                    feedback = "Front ID photo uploaded"
+                BitmapIoHelper.loadBitmapFromUri(context, uri, 1280).onSuccess { bmp ->
+                    frontBitmap = bmp
+                    frontCropRect = NormalizedCropRect.centeredForAspect(bmp.width, bmp.height, cardAspect)
+                    config = config.copy(frontRotation = 0, frontCropInset = 0f)
+                    previewTab = 1
+                    feedback = "Front ID loaded — adjust visual crop frame"
                 }
             }
         }
@@ -117,17 +143,23 @@ fun IdCardMakerScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                BitmapIoHelper.loadBitmapFromUri(context, uri, 1200).onSuccess {
-                    backBitmap = it
-                    feedback = "Back ID photo uploaded"
+                BitmapIoHelper.loadBitmapFromUri(context, uri, 1280).onSuccess { bmp ->
+                    backBitmap = bmp
+                    backCropRect = NormalizedCropRect.centeredForAspect(bmp.width, bmp.height, cardAspect)
+                    config = config.copy(backRotation = 0, backCropInset = 0f)
+                    previewTab = 2
+                    feedback = "Back ID loaded — adjust visual crop frame"
                 }
             }
         }
     }
 
-    LaunchedEffect(frontBitmap, backBitmap, config) {
+    LaunchedEffect(rotatedFront, rotatedBack, frontCropRect, backCropRect, config) {
         sheetPreview = withContext(Dispatchers.Default) {
-            IdCardStudioEngine.renderIdCardSheet(frontBitmap, backBitmap, config, dpi = 135)
+            val croppedFront = rotatedFront?.let { cropNormalized(it, frontCropRect) }
+            val croppedBack = rotatedBack?.let { cropNormalized(it, backCropRect) }
+            val neutralConfig = config.copy(frontRotation = 0, backRotation = 0, frontCropInset = 0f, backCropInset = 0f)
+            IdCardStudioEngine.renderIdCardSheet(croppedFront, croppedBack, neutralConfig, dpi = 135)
         }
     }
 
@@ -169,7 +201,7 @@ fun IdCardMakerScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Upload Front & Back ID Sides", style = MaterialTheme.typography.titleMedium)
+                        Text("Upload Front & Back ID Sides", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -223,52 +255,97 @@ fun IdCardMakerScreen(
                                     }
                                 }
                             }
-
-                            if (frontBitmap != null) {
-                                Text("Front Crop Trim (${(config.frontCropInset * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall)
-                                Slider(
-                                    value = config.frontCropInset,
-                                    onValueChange = { config = config.copy(frontCropInset = it) },
-                                    valueRange = 0f..0.22f
-                                )
-                            }
-                            if (backBitmap != null) {
-                                Text("Back Crop Trim (${(config.backCropInset * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall)
-                                Slider(
-                                    value = config.backCropInset,
-                                    onValueChange = { config = config.copy(backCropInset = it) },
-                                    valueRange = 0f..0.22f
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            // Live Print-Ready Preview
+            // Visual Crop Tabs & Live Sheet Preview
             item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            "Print-Ready A4 Preview (${config.activeWidthMm}×${config.activeHeightMm} mm)",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        sheetPreview?.let { sheet ->
-                            Image(
-                                bitmap = sheet.asImageBitmap(),
-                                contentDescription = "ID card print sheet preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.71f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFE2E8F0))
-                                    .padding(6.dp)
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = previewTab == 0,
+                            onClick = { previewTab = 0 },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                            icon = { Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                        ) { Text("A4 Sheet") }
+                        SegmentedButton(
+                            selected = previewTab == 1,
+                            onClick = { previewTab = 1 },
+                            enabled = rotatedFront != null,
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                            icon = { Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                        ) { Text("Crop Front") }
+                        SegmentedButton(
+                            selected = previewTab == 2,
+                            onClick = { previewTab = 2 },
+                            enabled = rotatedBack != null,
+                            shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                            icon = { Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                        ) { Text("Crop Back") }
+                    }
+
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            when {
+                                previewTab == 1 && rotatedFront != null -> {
+                                    Text(
+                                        "Visual Crop • Front ID (${config.activeWidthMm}×${config.activeHeightMm} mm)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    InteractivePhotoCropper(
+                                        bitmap = rotatedFront,
+                                        cropRect = frontCropRect,
+                                        onCropChange = { frontCropRect = it },
+                                        aspectRatio = cardAspect,
+                                        badgeLabel = "Front ID"
+                                    )
+                                }
+
+                                previewTab == 2 && rotatedBack != null -> {
+                                    Text(
+                                        "Visual Crop • Back ID (${config.activeWidthMm}×${config.activeHeightMm} mm)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    InteractivePhotoCropper(
+                                        bitmap = rotatedBack,
+                                        cropRect = backCropRect,
+                                        onCropChange = { backCropRect = it },
+                                        aspectRatio = cardAspect,
+                                        badgeLabel = "Back ID"
+                                    )
+                                }
+
+                                else -> {
+                                    Text(
+                                        "Print-Ready A4 Preview (${config.activeWidthMm}×${config.activeHeightMm} mm)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    sheetPreview?.let { sheet ->
+                                        Image(
+                                            bitmap = sheet.asImageBitmap(),
+                                            contentDescription = "ID card print sheet preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.71f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFE2E8F0))
+                                                .padding(6.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -284,7 +361,7 @@ fun IdCardMakerScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Card Size Preset", style = MaterialTheme.typography.titleMedium)
+                        Text("Card Size Preset", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -325,7 +402,7 @@ fun IdCardMakerScreen(
                             }
                         }
 
-                        Text("Professional Layout Template", style = MaterialTheme.typography.titleSmall)
+                        Text("Professional Layout Template", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -339,7 +416,7 @@ fun IdCardMakerScreen(
                             }
                         }
 
-                        Text("Card Pairs on Sheet (1 to $maxPairs)", style = MaterialTheme.typography.titleSmall)
+                        Text("Card Pairs on Sheet (1 to $maxPairs)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             (1..maxPairs).forEach { count ->
                                 FilterChip(
@@ -376,7 +453,7 @@ fun IdCardMakerScreen(
                 }
             }
 
-            // Export & Print Actions
+            // Export & Direct Print Actions
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -386,7 +463,10 @@ fun IdCardMakerScreen(
                         onClick = {
                             scope.launch {
                                 val hiRes = withContext(Dispatchers.Default) {
-                                    IdCardStudioEngine.renderIdCardSheet(frontBitmap, backBitmap, config, dpi = 240)
+                                    val croppedFront = rotatedFront?.let { cropNormalized(it, frontCropRect) }
+                                    val croppedBack = rotatedBack?.let { cropNormalized(it, backCropRect) }
+                                    val neutralConfig = config.copy(frontRotation = 0, backRotation = 0, frontCropInset = 0f, backCropInset = 0f)
+                                    IdCardStudioEngine.renderIdCardSheet(croppedFront, croppedBack, neutralConfig, dpi = 240)
                                 }
                                 BitmapIoHelper.saveBitmapToGallery(context, hiRes, "IDCardSheet").fold(
                                     onSuccess = { path -> feedback = "Saved ID sheet to $path" },
@@ -404,7 +484,10 @@ fun IdCardMakerScreen(
                         onClick = {
                             scope.launch {
                                 val hiRes = withContext(Dispatchers.Default) {
-                                    IdCardStudioEngine.renderIdCardSheet(frontBitmap, backBitmap, config, dpi = 240)
+                                    val croppedFront = rotatedFront?.let { cropNormalized(it, frontCropRect) }
+                                    val croppedBack = rotatedBack?.let { cropNormalized(it, backCropRect) }
+                                    val neutralConfig = config.copy(frontRotation = 0, backRotation = 0, frontCropInset = 0f, backCropInset = 0f)
+                                    IdCardStudioEngine.renderIdCardSheet(croppedFront, croppedBack, neutralConfig, dpi = 240)
                                 }
                                 onPrintBitmap(hiRes, "ID_Card_${config.preset.name}", "ID Card")
                             }
@@ -415,7 +498,7 @@ fun IdCardMakerScreen(
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Print ID Sheet")
+                        Text("Print Direct")
                     }
                 }
             }
@@ -427,4 +510,12 @@ fun IdCardMakerScreen(
             }
         }
     }
+}
+
+private fun cropNormalized(source: Bitmap, rect: NormalizedCropRect): Bitmap {
+    val l = (source.width * rect.left.coerceIn(0f, 0.92f)).roundToInt().coerceIn(0, source.width - 1)
+    val t = (source.height * rect.top.coerceIn(0f, 0.92f)).roundToInt().coerceIn(0, source.height - 1)
+    val r = (source.width * rect.right.coerceIn(rect.left + 0.06f, 1f)).roundToInt().coerceIn(l + 1, source.width)
+    val b = (source.height * rect.bottom.coerceIn(rect.top + 0.06f, 1f)).roundToInt().coerceIn(t + 1, source.height)
+    return Bitmap.createBitmap(source, l, t, (r - l).coerceAtLeast(1), (b - t).coerceAtLeast(1))
 }

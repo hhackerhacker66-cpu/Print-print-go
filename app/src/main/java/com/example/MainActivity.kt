@@ -29,8 +29,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -54,6 +56,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.prefs.LocalUiStrings
 import com.example.data.prefs.stringsForLanguage
+import com.example.ui.components.DirectPrinterPickerDialog
 import com.example.ui.components.LivePrintModal
 import com.example.ui.components.PrintGoSplashScreen
 import com.example.ui.navigation.AppRoute
@@ -77,7 +80,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        printGoViewModel.attachActivityProvider { this@MainActivity }
         handleIncomingIntent(intent)
         setContent {
             PrintGoApp(viewModel = printGoViewModel)
@@ -149,6 +151,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
     val usbMessage by viewModel.usbMessage.collectAsStateWithLifecycle()
     val probeFeedback by viewModel.probeFeedback.collectAsStateWithLifecycle()
     val livePrintState by viewModel.livePrintState.collectAsStateWithLifecycle()
+    val queuedJobForPicker by viewModel.queuedJobForPicker.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -166,10 +169,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
 
     val localizedStrings = stringsForLanguage(settings.language)
 
-    PrintGoTheme(
-        themeStyle = settings.themeStyle,
-        darkTheme = settings.darkMode
-    ) {
+    PrintGoTheme(themeStyle = settings.themeStyle) {
         CompositionLocalProvider(LocalUiStrings provides localizedStrings) {
             if (showSplash) {
                 PrintGoSplashScreen(onFinished = { showSplash = false })
@@ -201,7 +201,10 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                         contentWindowInsets = WindowInsets.safeDrawing,
                         bottomBar = {
                             if (isTopLevel && !useNavigationRail) {
-                                NavigationBar {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 4.dp
+                                ) {
                                     topTabs.forEach { tab ->
                                         val selected = currentRoute == tab.route
                                         NavigationBarItem(
@@ -214,6 +217,11 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                                 )
                                             },
                                             label = { Text(tab.label) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                            ),
                                             modifier = Modifier.testTag(tab.testTag)
                                         )
                                     }
@@ -227,7 +235,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                 .padding(innerPadding)
                         ) {
                             if (isTopLevel && useNavigationRail) {
-                                NavigationRail {
+                                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                                     topTabs.forEach { tab ->
                                         val selected = currentRoute == tab.route
                                         NavigationRailItem(
@@ -258,6 +266,7 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         recentHistory = recentHistory,
                                         isAutoSettingUp = isAutoSettingUp,
                                         autoSetupStatus = autoSetupStatus,
+                                        onSelectTheme = { viewModel.setThemeStyle(it) },
                                         onAutoSetupPrinter = { viewModel.runAutoPrinterSetup(userInitiated = true) },
                                         onNavigate = { route ->
                                             if (topTabs.any { it.route == route }) {
@@ -294,7 +303,6 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         },
                                         onScanUsb = { viewModel.scanUsb(it) },
                                         onConnectUsb = { viewModel.connectUsbPrinter(it) },
-                                        onSelectSystemDriver = { viewModel.selectAndroidNativePrinter() },
                                         onSelectSaved = { viewModel.selectSavedPrinter(it) },
                                         onTestSaved = { viewModel.testSavedPrinter(it) },
                                         onDeleteSaved = { viewModel.deleteSavedPrinter(it) },
@@ -319,7 +327,6 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         defaultPrinter = defaultPrinter,
                                         storageStats = storageStats,
                                         onSelectTheme = { viewModel.setThemeStyle(it) },
-                                        onToggleDarkMode = { viewModel.setDarkMode(it) },
                                         onSelectPaperSize = { viewModel.setPaperSize(it) },
                                         onSelectPrintQuality = { viewModel.setPrintQuality(it) },
                                         onSelectColorMode = { viewModel.setColorMode(it) },
@@ -328,7 +335,6 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                                         onTogglePreferIpp = { viewModel.setPreferIpp(it) },
                                         onSetDefaultPort = { viewModel.setWifiDefaultPort(it) },
                                         onToggleUsbAutoDetect = { viewModel.setUsbAutoDetect(it) },
-                                        onToggleAutoFallback = { viewModel.setAutoFallbackToSystem(it) },
                                         onSetCopies = { viewModel.setCopies(it) },
                                         onOpenPrinters = { navigateTopTab(AppRoute.CONNECT_PRINTER) },
                                         onRefreshStorage = { viewModel.refreshStorageStats() },
@@ -439,14 +445,40 @@ fun PrintGoApp(viewModel: PrintGoViewModel) {
                         }
                     }
 
-                    // Global Live Printing Modal Overlay (works from every screen)
+                    // In-App Direct Printer Picker Dialog (opens automatically if printing with no Wi-Fi/USB printer yet)
+                    DirectPrinterPickerDialog(
+                        queuedJob = queuedJobForPicker,
+                        savedPrinters = savedPrinters,
+                        discoveredWifi = discoveredWifi,
+                        usbPrinters = usbPrinters,
+                        isWifiScanning = isWifiScanning,
+                        wifiScanStatus = wifiScanStatus,
+                        onStartWifiScan = { viewModel.startWifiScan() },
+                        onScanUsb = { viewModel.scanUsb(false) },
+                        onSelectSavedPrinter = { viewModel.selectSavedPrinter(it, dispatchPendingJob = true) },
+                        onSelectDiscoveredWifi = { viewModel.connectDiscoveredWifiPrinter(it, dispatchPendingJob = true) },
+                        onSelectUsbPrinter = { viewModel.connectUsbPrinter(it, dispatchPendingJob = true) },
+                        onConnectManualWifiAndPrint = { name, host, port, proto, thermal ->
+                            viewModel.addManualWifiPrinter(
+                                name = name,
+                                host = host,
+                                port = port,
+                                protocol = proto,
+                                dispatchPendingJob = true,
+                                thermalMode = thermal
+                            )
+                        },
+                        onDismiss = { viewModel.dismissDirectPrinterPicker() }
+                    )
+
+                    // Global Live Direct Printing Modal Overlay (works from every screen)
                     LivePrintModal(
                         state = livePrintState,
                         onPause = { viewModel.livePrintEngine.pause() },
                         onResume = { viewModel.livePrintEngine.resume() },
                         onCancel = { viewModel.livePrintEngine.cancel() },
                         onRetry = { viewModel.livePrintEngine.retry() },
-                        onFallbackSystemPrint = { viewModel.fallbackToSystemPrint() },
+                        onSwitchDirectPrinter = { viewModel.switchDirectPrinterForLastJob() },
                         onDismiss = { viewModel.livePrintEngine.dismiss() }
                     )
                 }

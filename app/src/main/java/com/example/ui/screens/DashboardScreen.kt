@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Portrait
 import androidx.compose.material.icons.filled.Print
@@ -37,8 +36,6 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +63,7 @@ import com.example.data.db.PrintHistoryEntity
 import com.example.data.db.PrintJobStatus
 import com.example.data.db.PrinterConnectionType
 import com.example.data.db.SavedPrinterEntity
+import com.example.data.prefs.AppThemeStyle
 import com.example.data.prefs.LocalUiStrings
 import com.example.data.prefs.PrintSettings
 import com.example.ui.navigation.AppRoute
@@ -77,7 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class BentoTool(
+private data class StudioTile(
     val title: String,
     val subtitle: String,
     val badge: String,
@@ -94,6 +92,7 @@ fun DashboardScreen(
     recentHistory: List<PrintHistoryEntity>,
     isAutoSettingUp: Boolean,
     autoSetupStatus: String?,
+    onSelectTheme: (AppThemeStyle) -> Unit,
     onAutoSetupPrinter: () -> Unit,
     onNavigate: (String) -> Unit,
     onPrintTestPage: () -> Unit,
@@ -103,95 +102,96 @@ fun DashboardScreen(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val directPrinter = defaultPrinter?.takeIf { it.typeEnum != PrinterConnectionType.SYSTEM }
 
     val featuredStudios = listOf(
-        BentoTool(
+        StudioTile(
             title = strings.passportPhotos,
-            subtitle = "India 35×45 mm & A4 auto-grid",
-            badge = "STUDIO",
+            subtitle = "Visual crop guide, BG & A4 sheet",
+            badge = "CROP + A4",
             icon = Icons.Filled.Portrait,
             route = AppRoute.PASSPORT_STUDIO,
             tint = primary,
             tag = "tool_passport_photos"
         ),
-        BentoTool(
-            title = strings.idCardMaker,
-            subtitle = "Front & Back CR80 Aadhaar/PAN",
-            badge = "CR80",
-            icon = Icons.Filled.Badge,
-            route = AppRoute.ID_CARD_MAKER,
-            tint = secondary,
-            tag = "tool_id_card_maker"
-        ),
-        BentoTool(
+        StudioTile(
             title = strings.photoEditor,
-            subtitle = "Crop, filter, BG replace & print",
-            badge = "PRO",
+            subtitle = "Touch crop, filters, BG & print",
+            badge = "EDITOR",
             icon = Icons.Filled.Crop,
             route = AppRoute.PHOTO_EDITOR,
-            tint = tertiary,
+            tint = secondary,
             tag = "tool_photo_editor"
+        ),
+        StudioTile(
+            title = strings.idCardMaker,
+            subtitle = "Front & Back crop CR80 cards",
+            badge = "ID CARD",
+            icon = Icons.Filled.Badge,
+            route = AppRoute.ID_CARD_MAKER,
+            tint = tertiary,
+            tag = "tool_id_card_maker"
         )
     )
 
-    val allWorkspaceTools = listOf(
-        BentoTool(
+    val workspaceTools = listOf(
+        StudioTile(
             title = strings.printDocuments,
-            subtitle = "PDF, notes & page range",
+            subtitle = "PDF, notes & range",
             badge = "DOC",
             icon = Icons.Filled.Description,
             route = AppRoute.PRINT_DOCUMENTS,
             tint = primary,
             tag = "tool_print_documents"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.printPhotos,
-            subtitle = "Batch gallery prints",
-            badge = "HD",
+            subtitle = "HD gallery prints",
+            badge = "PHOTO",
             icon = Icons.Filled.Image,
             route = AppRoute.PRINT_PHOTOS,
             tint = secondary,
             tag = "tool_print_photos"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.pdfTools,
-            subtitle = "View, merge, split, rotate",
+            subtitle = "Merge, split, rotate",
             badge = "PDF",
             icon = Icons.Filled.PictureAsPdf,
             route = AppRoute.PDF_TOOLS,
             tint = tertiary,
             tag = "tool_pdf_tools"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.qrPrinting,
-            subtitle = "Scan, sheets & doc stamp",
+            subtitle = "Scan, sheet & stamp",
             badge = "QR",
             icon = Icons.Filled.QrCode2,
             route = AppRoute.QR_PRINTING,
             tint = primary,
             tag = "tool_qr_printing"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.connectPrinter,
-            subtitle = "Wi-Fi scan, IPP & USB",
-            badge = "LINK",
+            subtitle = "Direct Wi-Fi & USB",
+            badge = "DIRECT",
             icon = Icons.Filled.Print,
             route = AppRoute.CONNECT_PRINTER,
             tint = secondary,
             tag = "tool_connect_printer"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.printHistory,
-            subtitle = "${recentHistory.size}+ logged jobs",
+            subtitle = "${recentHistory.size}+ local jobs",
             badge = "LOG",
             icon = Icons.Filled.History,
             route = AppRoute.PRINT_HISTORY,
             tint = tertiary,
             tag = "tool_print_history"
         ),
-        BentoTool(
+        StudioTile(
             title = strings.settings,
-            subtitle = "3 Themes, paper & DPI",
+            subtitle = "3 Themes & paper",
             badge = "PREFS",
             icon = Icons.Filled.Settings,
             route = AppRoute.SETTINGS,
@@ -203,312 +203,297 @@ fun DashboardScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("dashboard_screen"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // 1. Sleek Top Studio Bar
+        // 1. Fresh Architectural Theme-Reactive Header + Floating Direct Printer Deck
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        modifier = Modifier.size(46.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF0F172A),
-                        shadowElevation = 3.dp
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.print_go_icon_1796889304130),
-                            contentDescription = stringResource(R.string.cd_app_logo),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "PRINT GO",
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.8.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "NATIVE PRINT STUDIO",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = MonoFontFamily,
-                                letterSpacing = 1.1.sp
-                            ),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .clip(CircleShape)
-                        .clickable { onNavigate(AppRoute.SETTINGS) }
-                        .testTag("header_theme_chip")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Filled.Palette,
-                            contentDescription = "Change theme",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = settings.themeStyle.title.substringBefore(" "),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Command Center Hero Printer Deck
-        item {
-            Card(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("hero_printer_card"),
-                shape = RoundedCornerShape(26.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                    .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(primary, secondary)
+                        )
+                    )
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.img_printer_hero_1796889305606),
+                    contentDescription = stringResource(R.string.cd_hero_printer),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.14f,
+                    modifier = Modifier.matchParentSize()
+                )
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFF0A1324),
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
-                                    Color(0xFF0F172A)
-                                )
-                            )
-                        )
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_printer_hero_1796889305606),
-                        contentDescription = stringResource(R.string.cd_hero_printer),
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.24f,
-                        modifier = Modifier.matchParentSize()
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    // Brand Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Top Row: Live Status Pill + Auto Setup Action
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                modifier = Modifier.size(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White,
+                                shadowElevation = 4.dp
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.print_go_icon_1796889304130),
+                                    contentDescription = stringResource(R.string.cd_app_logo),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "PRINT GO",
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.6.sp
+                                    ),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "DIRECT PRINTER INTERFACE",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        letterSpacing = 1.0.sp
+                                    ),
+                                    color = Color.White.copy(alpha = 0.84f)
+                                )
+                            }
+                        }
+
+                        // Auto-Scan Direct Printer Button
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.20f),
+                            modifier = Modifier
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                .clip(CircleShape)
+                                .clickable(enabled = !isAutoSettingUp, onClick = onAutoSetupPrinter)
+                                .testTag("hero_auto_setup_btn")
                         ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isAutoSettingUp) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.AutoFixHigh,
+                                        contentDescription = "Auto scan printer",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isAutoSettingUp) "Scanning" else "Auto Scan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Instant 3-Theme Switcher Strip (Strictly 3 Themes Only)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val themeOptions = listOf(
+                            Triple(AppThemeStyle.CLASSIC_PROFESSIONAL, "Classic", Color(0xFFB45309)),
+                            Triple(AppThemeStyle.MODERN_BLUE, "Blue", Color(0xFF0284C7)),
+                            Triple(AppThemeStyle.PREMIUM_PURPLE, "Purple", Color(0xFF9333EA))
+                        )
+                        themeOptions.forEach { (style, shortLabel, dotColor) ->
+                            val selected = settings.themeStyle == style
                             Surface(
                                 shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.14f)
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .clickable { onSelectTheme(style) }
+                                    .testTag("quick_theme_${style.name.lowercase()}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(8.dp)
+                                            .size(9.dp)
                                             .clip(CircleShape)
-                                            .background(if (isAutoSettingUp) Color(0xFF38BDF8) else Color(0xFF4ADE80))
+                                            .background(dotColor)
+                                            .border(1.dp, Color.White, CircleShape)
                                     )
-                                    Spacer(Modifier.width(7.dp))
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (isAutoSettingUp) "AUTO SETUP..." else if (defaultPrinter != null) strings.connected else "READY",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF38BDF8).copy(alpha = 0.22f),
-                                modifier = Modifier
-                                    .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.45f), CircleShape)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !isAutoSettingUp, onClick = onAutoSetupPrinter)
-                                    .testTag("hero_auto_setup_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (isAutoSettingUp) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(12.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color.White
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Filled.AutoFixHigh,
-                                            contentDescription = "Auto setup printer",
-                                            tint = Color(0xFFBAE6FD),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Auto Setup",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        text = shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) primary else Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
+                    }
 
-                        if (!autoSetupStatus.isNullOrBlank()) {
-                            Text(
-                                text = autoSetupStatus,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFBAE6FD),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        // Active Printer Name + Transport Endpoint
-                        Row(
+                    // Crisp White Direct Printer Deck Card
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hero_printer_card"),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .clickable { onNavigate(AppRoute.CONNECT_PRINTER) }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(15.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .clickable { onNavigate(AppRoute.CONNECT_PRINTER) }
+                                    .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF38BDF8).copy(alpha = 0.22f)),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(
-                                        imageVector = when (defaultPrinter?.typeEnum) {
-                                            PrinterConnectionType.WIFI -> Icons.Filled.Wifi
-                                            PrinterConnectionType.USB -> Icons.Filled.Usb
-                                            else -> Icons.Filled.Print
-                                        },
-                                        contentDescription = "Active printer",
-                                        tint = Color(0xFF7DD3FC),
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(primary.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = when (directPrinter?.typeEnum) {
+                                                PrinterConnectionType.WIFI -> Icons.Filled.Wifi
+                                                PrinterConnectionType.USB -> Icons.Filled.Usb
+                                                else -> Icons.Filled.Print
+                                            },
+                                            contentDescription = "Direct printer",
+                                            tint = primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (directPrinter != null) StatusSuccess else StatusWarning)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = directPrinter?.name ?: "Connect Direct Printer",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = directPrinter?.endpointSummary
+                                                ?: "Direct Wi-Fi IPP / Raw 9100 / USB OTG",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = defaultPrinter?.name ?: "Android Native Print Driver",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = defaultPrinter?.endpointSummary ?: "Built-in OS Spooler • Tap to switch Wi-Fi/USB",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = Color(0xFFCBD5E1),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Open printer hub",
+                                    tint = primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Manage printers",
-                                tint = Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
 
-                        // Instant Print Quick Actions Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { onNavigate(AppRoute.PRINT_DOCUMENTS) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White,
-                                    contentColor = Color(0xFF0F172A)
-                                ),
-                                shape = RoundedCornerShape(13.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hero_quick_doc_btn")
-                            ) {
-                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Print Doc", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            if (!autoSetupStatus.isNullOrBlank()) {
+                                Text(
+                                    text = autoSetupStatus,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Button(
-                                onClick = { onNavigate(AppRoute.PRINT_PHOTOS) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF38BDF8),
-                                    contentColor = Color(0xFF082F49)
-                                ),
-                                shape = RoundedCornerShape(13.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hero_quick_photo_btn")
+
+                            // 4 Quick Action Buttons
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Photo", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(13.dp),
-                                color = Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .clickable(onClick = onPrintTestPage)
-                                    .testTag("hero_test_page_btn")
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Test",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                QuickHeroPill(
+                                    icon = Icons.Filled.Description,
+                                    label = "Doc",
+                                    filled = true,
+                                    onClick = { onNavigate(AppRoute.PRINT_DOCUMENTS) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hero_quick_doc_btn")
+                                )
+                                QuickHeroPill(
+                                    icon = Icons.Filled.Image,
+                                    label = "Photo",
+                                    filled = false,
+                                    onClick = { onNavigate(AppRoute.PRINT_PHOTOS) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hero_quick_photo_btn")
+                                )
+                                QuickHeroPill(
+                                    icon = Icons.Filled.Portrait,
+                                    label = "Passport",
+                                    filled = false,
+                                    onClick = { onNavigate(AppRoute.PASSPORT_STUDIO) },
+                                    modifier = Modifier
+                                        .weight(1.15f)
+                                        .testTag("hero_quick_passport_btn")
+                                )
+                                QuickHeroPill(
+                                    icon = Icons.Filled.Print,
+                                    label = "Test",
+                                    filled = false,
+                                    onClick = onPrintTestPage,
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .testTag("hero_test_page_btn")
+                                )
                             }
                         }
                     }
@@ -516,12 +501,16 @@ fun DashboardScreen(
             }
         }
 
-        // 3. Featured Pro Studios (Horizontal Asymmetric Carousel)
+        // 2. Pro Photo & Passport Studios (with Interactive Visual Crop)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Creative Print Studios",
+                    text = "Photo & Passport Studios",
                     style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -535,18 +524,22 @@ fun DashboardScreen(
             }
         }
 
-        // 4. All Workspace Tools Bento Grid
+        // 3. Complete Print Workspace Bento Grid
         item {
             Text(
                 text = strings.quickStudio,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
 
-        items(allWorkspaceTools.chunked(2)) { pair ->
+        items(workspaceTools.chunked(2)) { pair ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 pair.forEach { tool ->
@@ -562,23 +555,26 @@ fun DashboardScreen(
             }
         }
 
-        // 5. Recent Print Activity
+        // 4. Recent Direct Print Activity
         if (recentHistory.isNotEmpty()) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = strings.recentJobs,
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = "View All",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = primary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onNavigate(AppRoute.PRINT_HISTORY) }
@@ -588,25 +584,28 @@ fun DashboardScreen(
             }
 
             items(recentHistory.take(3)) { job ->
-                DashboardHistoryTile(job = job, onClick = { onNavigate(AppRoute.PRINT_HISTORY) })
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    DashboardHistoryTile(job = job, onClick = { onNavigate(AppRoute.PRINT_HISTORY) })
+                }
             }
         }
 
-        // 6. Signature Branded Footer
+        // 5. Signature Branded Footer
         item {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .testTag("dashboard_footer"),
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
             ) {
                 Column(
                     modifier = Modifier.padding(vertical = 15.dp, horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "PRINT GO • Direct Wi-Fi, USB OTG & Android Spooler",
+                        text = "PRINT GO • Direct Wi-Fi IPP, Raw TCP 9100 & USB OTG",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -614,24 +613,57 @@ fun DashboardScreen(
                     Text(
                         text = strings.footerCredit,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = primary,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun QuickHeroPill(
+    icon: ImageVector,
+    label: String,
+    filled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer
+    val fg = if (filled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
+    Surface(
+        shape = RoundedCornerShape(13.dp),
+        color = bg,
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
 private fun FeaturedStudioCard(
-    tool: BentoTool,
+    tool: StudioTile,
     onClick: () -> Unit
 ) {
     Card(
         modifier = Modifier
-            .width(196.dp)
+            .width(204.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag(tool.tag),
@@ -657,7 +689,7 @@ private fun FeaturedStudioCard(
                 ) {
                     Icon(tool.icon, contentDescription = tool.title, tint = tool.tint, modifier = Modifier.size(24.dp))
                 }
-                Surface(shape = CircleShape, color = tool.tint.copy(alpha = 0.12f)) {
+                Surface(shape = CircleShape, color = tool.tint.copy(alpha = 0.14f)) {
                     Text(
                         text = tool.badge,
                         style = MaterialTheme.typography.labelSmall,
@@ -690,7 +722,7 @@ private fun FeaturedStudioCard(
 
 @Composable
 private fun BentoToolCard(
-    tool: BentoTool,
+    tool: StudioTile,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -713,7 +745,7 @@ private fun BentoToolCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(tool.tint.copy(alpha = 0.13f)),
+                    .background(tool.tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(tool.icon, contentDescription = tool.title, tint = tool.tint, modifier = Modifier.size(22.dp))
@@ -769,6 +801,7 @@ private fun DashboardHistoryTile(
                 Text(
                     text = job.documentName,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.db.PrinterConnectionType
 import com.example.data.db.SavedPrinterEntity
 import com.example.data.prefs.AppLanguage
 import com.example.data.prefs.AppThemeStyle
@@ -66,7 +67,6 @@ fun SettingsScreen(
     defaultPrinter: SavedPrinterEntity?,
     storageStats: StorageStats,
     onSelectTheme: (AppThemeStyle) -> Unit,
-    onToggleDarkMode: (Boolean) -> Unit,
     onSelectPaperSize: (PaperSize) -> Unit,
     onSelectPrintQuality: (PrintQuality) -> Unit,
     onSelectColorMode: (ColorMode) -> Unit,
@@ -75,7 +75,6 @@ fun SettingsScreen(
     onTogglePreferIpp: (Boolean) -> Unit,
     onSetDefaultPort: (Int) -> Unit,
     onToggleUsbAutoDetect: (Boolean) -> Unit,
-    onToggleAutoFallback: (Boolean) -> Unit,
     onSetCopies: (Int) -> Unit,
     onOpenPrinters: () -> Unit,
     onRefreshStorage: () -> Unit,
@@ -84,6 +83,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null
 ) {
     LaunchedEffect(Unit) { onRefreshStorage() }
+    val directPrinter = defaultPrinter?.takeIf { it.typeEnum != PrinterConnectionType.SYSTEM }
 
     Scaffold(
         topBar = {
@@ -107,33 +107,43 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. THREE PREMIUM THEMES
+            // 1. STRICTLY THREE PREMIUM THEMES ONLY
             item {
-                SettingsSectionCard(title = "Premium Themes") {
+                SettingsSectionCard(title = "Three Premium Themes") {
+                    Text(
+                        text = "Choose your signature PRINT GO look — Classic Professional, Modern Blue, or Premium Purple.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
                     AppThemeStyle.entries.forEach { style ->
                         val isSelected = settings.themeStyle == style
                         val swatches = when (style) {
                             AppThemeStyle.CLASSIC_PROFESSIONAL -> listOf(Color(0xFF1E293B), Color(0xFFB45309), Color(0xFF0F766E))
                             AppThemeStyle.MODERN_BLUE -> listOf(Color(0xFF0057D9), Color(0xFF0284C7), Color(0xFFDBEAFE))
-                            AppThemeStyle.PREMIUM_PURPLE -> listOf(Color(0xFF5B21B6), Color(0xFF9333EA), Color(0xFFEDE9FE))
+                            AppThemeStyle.PREMIUM_PURPLE -> listOf(Color(0xFF6D28D9), Color(0xFFA855F7), Color(0xFFEDE9FE))
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    else Color.Transparent
+                                )
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable { onSelectTheme(style) }
-                                .padding(12.dp)
+                                .padding(14.dp)
                                 .testTag("theme_option_${style.name.lowercase()}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(style.title, style = MaterialTheme.typography.titleSmall)
+                                Text(style.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
                                     style.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
@@ -143,15 +153,15 @@ fun SettingsScreen(
                             Spacer(Modifier.width(10.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 swatches.forEach { color ->
                                     Box(
                                         modifier = Modifier
-                                            .size(18.dp)
+                                            .size(20.dp)
                                             .clip(CircleShape)
                                             .background(color)
-                                            .border(1.dp, Color.White, CircleShape)
+                                            .border(1.5.dp, Color.White, CircleShape)
                                     )
                                 }
                                 if (isSelected) {
@@ -160,39 +170,19 @@ fun SettingsScreen(
                                         Icons.Filled.CheckCircle,
                                         contentDescription = "Selected theme",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Dark Appearance", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Switch active theme into dark studio mode",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.darkMode,
-                            onCheckedChange = onToggleDarkMode,
-                            modifier = Modifier.testTag("dark_mode_switch")
-                        )
-                    }
                 }
             }
 
-            // 2. PRINTER MANAGEMENT
+            // 2. DIRECT PRINTER MANAGEMENT
             item {
-                SettingsSectionCard(title = "Printer Management") {
+                SettingsSectionCard(title = "Direct Printer Management") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -200,11 +190,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                defaultPrinter?.name ?: "No default printer configured",
-                                style = MaterialTheme.typography.titleSmall
+                                directPrinter?.name ?: "No direct printer connected",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                defaultPrinter?.endpointSummary ?: "Tap Manage to connect Wi-Fi or USB printer",
+                                directPrinter?.endpointSummary ?: "Tap Manage to pair Wi-Fi IPP/9100 or USB OTG",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -222,8 +213,8 @@ fun SettingsScreen(
             item {
                 SettingsSectionCard(title = "Wi-Fi & USB OTG Settings") {
                     SettingsSwitchRow(
-                        title = "Auto-discover Wi-Fi printers (mDNS)",
-                        subtitle = "Automatically detect IPP, AirPrint, and JetDirect printers on LAN",
+                        title = "Auto-discover Wi-Fi printers (mDNS + LAN)",
+                        subtitle = "Automatically detect IPP (631) and Raw TCP (9100) printers on your Wi-Fi",
                         checked = settings.wifiAutoDiscovery,
                         onCheckedChange = onToggleWifiAutoDiscovery
                     )
@@ -252,13 +243,6 @@ fun SettingsScreen(
                         subtitle = "Detect USB Printer Class (0x07) automatically on OTG attach",
                         checked = settings.usbAutoDetect,
                         onCheckedChange = onToggleUsbAutoDetect
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "Auto-Fallback to Android Print Spooler",
-                        subtitle = "Automatically send via Android Print Spooler if direct Wi-Fi/USB printer is unreachable",
-                        checked = settings.autoFallbackToSystemPrint,
-                        onCheckedChange = onToggleAutoFallback
                     )
                 }
             }
@@ -406,7 +390,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "100% Offline-First Native Android Printing Studio. No Firebase, no mandatory cloud account, no ads, and zero third-party printing apps required. Supports Wi-Fi IPP 2.0, Raw TCP 9100, USB OTG Class 7, and Android Native Print Spooler.",
+                        "100% Offline-First Native Android Direct Printing Studio. Sends jobs directly from PRINT GO over Wi-Fi IPP 2.0, Raw TCP 9100, Thermal ESC/POS, and USB OTG with zero third-party printing apps, zero Firebase, and zero ads.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -93,7 +93,6 @@ fun ConnectPrinterScreen(
     onAddManualWifi: (name: String, host: String, port: Int, protocol: PrinterProtocol, ippPath: String) -> Unit,
     onScanUsb: (Boolean) -> Unit,
     onConnectUsb: (DetectedUsbPrinter) -> Unit,
-    onSelectSystemDriver: () -> Unit,
     onSelectSaved: (SavedPrinterEntity) -> Unit,
     onTestSaved: (SavedPrinterEntity) -> Unit,
     onDeleteSaved: (SavedPrinterEntity) -> Unit,
@@ -115,7 +114,7 @@ fun ConnectPrinterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Printer Connection Hub") },
+                title = { Text("Direct Printer Hub") },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack, modifier = Modifier.testTag("printer_back_btn")) {
@@ -146,8 +145,8 @@ fun ConnectPrinterScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Wi-Fi & OS") },
-                    icon = { Icon(Icons.Filled.Wifi, contentDescription = "Wi-Fi Printers") }
+                    text = { Text("Wi-Fi Direct") },
+                    icon = { Icon(Icons.Filled.Wifi, contentDescription = "Direct Wi-Fi Printers") }
                 )
                 Tab(
                     selected = selectedTab == 1,
@@ -180,13 +179,13 @@ fun ConnectPrinterScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Auto Printer Setup",
+                            text = "Direct Auto-Discovery",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = autoSetupStatus ?: "Automatically detects USB OTG, Wi-Fi IPP/9100, or Android Print Driver.",
+                            text = autoSetupStatus ?: "Automatically detects direct USB OTG & Wi-Fi IPP/9100 printers.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                         )
@@ -258,8 +257,7 @@ fun ConnectPrinterScreen(
                         if (manualHost.isNotBlank()) {
                             onAddManualWifi(manualName, manualHost, portInt, manualProtocol, manualIppPath)
                         }
-                    },
-                    onSelectSystemDriver = onSelectSystemDriver
+                    }
                 )
 
                 1 -> UsbTabContent(
@@ -280,7 +278,7 @@ fun ConnectPrinterScreen(
                     onSelect = onSelectSaved,
                     onTest = onTestSaved,
                     onDelete = onDeleteSaved,
-                    onAddSystemDriver = onSelectSystemDriver
+                    onGoToWifi = { selectedTab = 0 }
                 )
             }
         }
@@ -307,49 +305,12 @@ private fun WifiTabContent(
     onManualIppPathChange: (String) -> Unit,
     onToggleScan: () -> Unit,
     onConnectDiscovered: (DiscoveredWifiPrinter) -> Unit,
-    onSaveManual: () -> Unit,
-    onSelectSystemDriver: () -> Unit
+    onSaveManual: () -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Universal Android Native Print Spooler Card (Works with ALL HP, Canon, Epson, Brother, Mopria)
-        item {
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Android Native Print Spooler",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "Works immediately with HP, Canon, Epson, Brother, Mopria Wi-Fi Direct & Save as PDF without IP setup.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
-                            onClick = onSelectSystemDriver,
-                            modifier = Modifier.testTag("select_os_driver_btn")
-                        ) {
-                            Text("Use Now")
-                        }
-                    }
-                }
-            }
-        }
-
         // Dual mDNS + Active LAN Subnet Scanner Card
         item {
             Card(
@@ -365,7 +326,7 @@ private fun WifiTabContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Direct Wi-Fi Auto-Scanner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Scans mDNS + your entire Wi-Fi subnet for ports 631 (IPP) & 9100 (Raw)",
+                                "Discovers mDNS + LAN ports 631 (IPP) & 9100 (Raw TCP) directly from PRINT GO",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -428,7 +389,7 @@ private fun WifiTabContent(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(printer.serviceName, style = MaterialTheme.typography.titleSmall)
+                                        Text(printer.serviceName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             "${printer.host}:${printer.port} • ${printer.protocol.name} (${printer.discoverySource})",
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -456,7 +417,7 @@ private fun WifiTabContent(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Manual Wi-Fi Printer Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Manual Direct Wi-Fi Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -682,7 +643,7 @@ private fun SavedPrintersTabContent(
     onSelect: (SavedPrinterEntity) -> Unit,
     onTest: (SavedPrinterEntity) -> Unit,
     onDelete: (SavedPrinterEntity) -> Unit,
-    onAddSystemDriver: () -> Unit
+    onGoToWifi: () -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -707,10 +668,16 @@ private fun SavedPrintersTabContent(
                             modifier = Modifier.size(42.dp)
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("No Remembered Printers Yet", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = onAddSystemDriver) {
-                            Text("Enable Android Native Print Driver")
+                        Text("No Saved Direct Printers Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Scan your Wi-Fi network, enter a printer IP, or plug in a USB OTG cable to pair directly inside PRINT GO.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(onClick = onGoToWifi) {
+                            Text("Add Wi-Fi Printer")
                         }
                     }
                 }

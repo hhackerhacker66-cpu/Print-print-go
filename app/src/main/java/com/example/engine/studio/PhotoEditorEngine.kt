@@ -140,17 +140,47 @@ object PhotoEditorEngine {
         return current
     }
 
+    /**
+     * Applies only rotation & flip so the interactive visual cropper always displays
+     * the exact pre-crop coordinate space matching applyEdits().
+     */
+    fun rotateAndFlipOnly(source: Bitmap, params: PhotoEditParams): Bitmap {
+        val totalAngle = (params.rotation90Steps + params.fineRotationDeg) % 360f
+        if (totalAngle == 0f && !params.flipHorizontal && !params.flipVertical) {
+            return source
+        }
+        val matrix = Matrix().apply {
+            if (params.flipHorizontal || params.flipVertical) {
+                postScale(
+                    if (params.flipHorizontal) -1f else 1f,
+                    if (params.flipVertical) -1f else 1f,
+                    source.width / 2f,
+                    source.height / 2f
+                )
+            }
+            if (totalAngle != 0f) {
+                postRotate(totalAngle)
+            }
+        }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    }
+
     private fun applyCrop(bitmap: Bitmap, params: PhotoEditParams): Bitmap {
-        var left = (bitmap.width * params.cropLeft.coerceIn(0f, 0.42f)).roundToInt()
-        var top = (bitmap.height * params.cropTop.coerceIn(0f, 0.42f)).roundToInt()
-        var right = bitmap.width - (bitmap.width * params.cropRight.coerceIn(0f, 0.42f)).roundToInt()
-        var bottom = bitmap.height - (bitmap.height * params.cropBottom.coerceIn(0f, 0.42f)).roundToInt()
+        var left = (bitmap.width * params.cropLeft.coerceIn(0f, 0.90f)).roundToInt()
+        var top = (bitmap.height * params.cropTop.coerceIn(0f, 0.90f)).roundToInt()
+        var right = bitmap.width - (bitmap.width * params.cropRight.coerceIn(0f, 0.90f)).roundToInt()
+        var bottom = bitmap.height - (bitmap.height * params.cropBottom.coerceIn(0f, 0.90f)).roundToInt()
+
+        if (right <= left + 16) right = (left + 16).coerceAtMost(bitmap.width)
+        if (bottom <= top + 16) bottom = (top + 16).coerceAtMost(bitmap.height)
 
         var cropW = (right - left).coerceAtLeast(16)
         var cropH = (bottom - top).coerceAtLeast(16)
 
+        val hasManualInsets = params.cropLeft > 0.002f || params.cropTop > 0.002f ||
+            params.cropRight > 0.002f || params.cropBottom > 0.002f
         val targetRatio = params.cropPreset.ratio
-        if (targetRatio != null && targetRatio > 0f) {
+        if (targetRatio != null && targetRatio > 0f && !hasManualInsets) {
             val currentRatio = cropW.toFloat() / cropH.toFloat()
             if (currentRatio > targetRatio) {
                 val newW = (cropH * targetRatio).roundToInt().coerceAtLeast(16)

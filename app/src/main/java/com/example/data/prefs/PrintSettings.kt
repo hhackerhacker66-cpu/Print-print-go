@@ -50,7 +50,6 @@ enum class AppLanguage(val code: String, val displayName: String) {
 
 data class PrintSettings(
     val themeStyle: AppThemeStyle = AppThemeStyle.MODERN_BLUE,
-    val darkMode: Boolean = false,
     val paperSize: PaperSize = PaperSize.A4,
     val printQuality: PrintQuality = PrintQuality.STANDARD,
     val colorMode: ColorMode = ColorMode.COLOR,
@@ -59,6 +58,5 @@ data class PrintSettings(
     val wifiDefaultPort: Int = 9100,
     val preferIppProtocol: Boolean = true,
     val usbAutoDetect: Boolean = true,
-    val autoFallbackToSystemPrint: Boolean = true,
     val copies: Int = 1
 )

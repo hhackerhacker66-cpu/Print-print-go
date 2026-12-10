@@ -15,16 +15,21 @@ val PrintGoShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+/**
+ * Strictly three curated themes only:
+ * 1. Classic Professional
+ * 2. Modern Blue
+ * 3. Premium Purple
+ */
 @Composable
 fun PrintGoTheme(
     themeStyle: AppThemeStyle = AppThemeStyle.MODERN_BLUE,
-    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when (themeStyle) {
-        AppThemeStyle.CLASSIC_PROFESSIONAL -> if (darkTheme) ClassicDarkColors else ClassicLightColors
-        AppThemeStyle.MODERN_BLUE -> if (darkTheme) ModernBlueDarkColors else ModernBlueLightColors
-        AppThemeStyle.PREMIUM_PURPLE -> if (darkTheme) PremiumPurpleDarkColors else PremiumPurpleLightColors
+        AppThemeStyle.CLASSIC_PROFESSIONAL -> ClassicProfessionalColors
+        AppThemeStyle.MODERN_BLUE -> ModernBlueColors
+        AppThemeStyle.PREMIUM_PURPLE -> PremiumPurpleColors
     }
 
     MaterialTheme(

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -53,7 +54,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -72,7 +72,7 @@ fun LivePrintModal(
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onFallbackSystemPrint: () -> Unit,
+    onSwitchDirectPrinter: () -> Unit,
     onDismiss: () -> Unit
 ) {
     if (!state.isVisible) return
@@ -116,7 +116,7 @@ fun LivePrintModal(
                     else -> Triple(
                         MaterialTheme.colorScheme.primaryContainer,
                         MaterialTheme.colorScheme.primary,
-                        "LIVE PRINTING"
+                        state.transportLabel.ifBlank { "LIVE DIRECT PRINT" }
                     )
                 }
 
@@ -269,15 +269,15 @@ fun LivePrintModal(
                     LivePrintPhase.ERROR,
                     LivePrintPhase.CANCELLED -> {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (state.canFallbackToSystemPrint) {
-                                Button(
-                                    onClick = onFallbackSystemPrint,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("live_print_fallback_os_btn")
-                                ) {
-                                    Text("Print via Android Print Spooler")
-                                }
+                            Button(
+                                onClick = onSwitchDirectPrinter,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("live_print_switch_printer_btn")
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Switch / Connect Direct Printer")
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -393,13 +393,11 @@ private fun AnimatedPrinterSymbol(
                 val w = size.width
                 val h = size.height
 
-                // Outer halo ring
                 drawCircle(
                     color = primaryColor.copy(alpha = 0.10f),
                     radius = w * 0.48f
                 )
 
-                // Top paper input tray
                 drawRoundRect(
                     color = Color.White,
                     topLeft = Offset(w * 0.28f, h * 0.14f),
@@ -414,7 +412,6 @@ private fun AnimatedPrinterSymbol(
                     style = Stroke(width = 3.5f)
                 )
 
-                // Main printer chassis
                 drawRoundRect(
                     color = primaryColor,
                     topLeft = Offset(w * 0.14f, h * 0.30f),
@@ -422,14 +419,12 @@ private fun AnimatedPrinterSymbol(
                     cornerRadius = CornerRadius(14f, 14f)
                 )
 
-                // Glowing status LED
                 drawCircle(
                     color = if (isActive) accentColor.copy(alpha = ledAlpha) else StatusWarning,
                     radius = w * 0.036f,
                     center = Offset(w * 0.26f, h * 0.42f)
                 )
 
-                // Output slot
                 drawRoundRect(
                     color = Color(0xFF0F172A),
                     topLeft = Offset(w * 0.24f, h * 0.54f),
@@ -437,7 +432,6 @@ private fun AnimatedPrinterSymbol(
                     cornerRadius = CornerRadius(4f, 4f)
                 )
 
-                // Animated paper emerging from output slot
                 val slideOffset = if (isActive) paperSlide * (h * 0.14f) else h * 0.08f
                 val sheetTop = h * 0.57f
                 val sheetHeight = (h * 0.17f) + slideOffset
@@ -455,7 +449,6 @@ private fun AnimatedPrinterSymbol(
                     style = Stroke(width = 3f)
                 )
 
-                // Simulated printed text lines on emerging sheet
                 val lineY1 = sheetTop + (h * 0.08f)
                 val lineY2 = sheetTop + (h * 0.15f)
                 if (lineY1 < sheetTop + sheetHeight - 8f) {

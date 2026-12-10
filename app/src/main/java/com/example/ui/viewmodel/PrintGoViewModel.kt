@@ -1,6 +1,5 @@
 package com.example.ui.viewmodel
 
-import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
 import android.hardware.usb.UsbDevice
@@ -28,6 +27,7 @@ import com.example.engine.printing.LivePrintEngine
 import com.example.engine.printing.LivePrintState
 import com.example.engine.printing.PrintNotificationHelper
 import com.example.engine.printing.PrinterProbeResult
+import com.example.engine.printing.QueuedDirectPrintJob
 import com.example.engine.printing.UsbPrinterManager
 import com.example.engine.printing.WifiPrinterDiscovery
 import com.example.engine.studio.BitmapIoHelper
@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -65,17 +66,22 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         initialValue = PrintSettings()
     )
 
-    val savedPrinters: StateFlow<List<SavedPrinterEntity>> = repository.savedPrinters.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    // Strictly direct physical printers (Wi-Fi / USB OTG) — never show external OS print spooler rows
+    val savedPrinters: StateFlow<List<SavedPrinterEntity>> = repository.savedPrinters
+        .map { list -> list.filter { it.typeEnum != PrinterConnectionType.SYSTEM } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
-    val defaultPrinter: StateFlow<SavedPrinterEntity?> = repository.defaultPrinter.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = null
-    )
+    val defaultPrinter: StateFlow<SavedPrinterEntity?> = repository.defaultPrinter
+        .map { printer -> printer?.takeIf { it.typeEnum != PrinterConnectionType.SYSTEM } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
 
     val printHistory: StateFlow<List<PrintHistoryEntity>> = repository.allHistory.stateIn(
         scope = viewModelScope,
@@ -96,6 +102,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
     val usbPrinters: StateFlow<List<DetectedUsbPrinter>> = usbPrinterManager.usbPrinters
     val usbMessage: StateFlow<String?> = usbPrinterManager.permissionMessage
     val livePrintState: StateFlow<LivePrintState> = livePrintEngine.state
+    val queuedJobForPicker: StateFlow<QueuedDirectPrintJob?> = livePrintEngine.queuedJobForPicker
 
     private val _storageStats = MutableStateFlow(StorageStats(0, 0, 0))
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -117,12 +124,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
     init {
         usbPrinterManager.registerReceiver()
         refreshStorageStats()
-        // Automatically detect USB/Wi-Fi printers or activate Android Native Print Spooler on launch
         runAutoPrinterSetup(userInitiated = false)
-    }
-
-    fun attachActivityProvider(provider: () -> Activity?) {
-        livePrintEngine.attachActivityProvider(provider)
     }
 
     fun setUseThermalEscPos(enabled: Boolean) {
@@ -130,17 +132,16 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * One-tap & startup Smart Auto-Setup:
+     * 100% Direct Printer Auto-Setup (Wi-Fi & USB OTG only, zero third-party/external apps):
      * 1. Detects attached USB OTG printers & auto-connects.
      * 2. Verifies existing saved Wi-Fi printer if online.
      * 3. Scans local Wi-Fi (mDNS + LAN ports 631/9100) and auto-configures the first reachable printer.
-     * 4. Guarantees Android Native Print Spooler is active as universal fallback so printing always works.
      */
     fun runAutoPrinterSetup(userInitiated: Boolean = true) {
         autoSetupJob?.cancel()
         autoSetupJob = viewModelScope.launch {
             _isAutoSettingUp.value = true
-            _autoSetupStatus.value = "Auto-detecting USB & Wi-Fi printers..."
+            _autoSetupStatus.value = "Scanning USB OTG & Wi-Fi network for direct printers..."
 
             val currentSettings = runCatching { settingsRepository.settingsFlow.first() }
                 .getOrDefault(PrintSettings())
@@ -152,7 +153,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 if (firstUsb != null) {
                     connectUsbPrinter(firstUsb)
                     _autoSetupStatus.value = if (firstUsb.hasPermission) {
-                        "Auto-Setup Ready: USB printer ${firstUsb.displayName}"
+                        "Direct USB Ready: ${firstUsb.displayName}"
                     } else {
                         "USB printer ${firstUsb.displayName} detected — approve USB permission prompt"
                     }
@@ -163,9 +164,11 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
             }
 
             // 2. Verify existing saved default Wi-Fi printer first
-            val currentDefault = runCatching { repository.defaultPrinter.first() }.getOrNull()
-            if (currentDefault != null && currentDefault.typeEnum == PrinterConnectionType.WIFI) {
-                _autoSetupStatus.value = "Checking saved printer ${currentDefault.name}..."
+            val currentDefault = runCatching { repository.defaultPrinter.first() }
+                .getOrNull()
+                ?.takeIf { it.typeEnum == PrinterConnectionType.WIFI }
+            if (currentDefault != null) {
+                _autoSetupStatus.value = "Verifying saved Wi-Fi printer ${currentDefault.name}..."
                 val probe = wifiDiscovery.probePrinter(
                     host = currentDefault.host,
                     port = currentDefault.port,
@@ -179,7 +182,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                             lastStatus = probe.statusText
                         )
                     )
-                    _autoSetupStatus.value = "Auto-Setup Ready: ${currentDefault.name} (${probe.latencyMs}ms)"
+                    _autoSetupStatus.value = "Direct Wi-Fi Ready: ${currentDefault.name} (${probe.latencyMs}ms)"
                     _probeFeedback.value = _autoSetupStatus.value
                     _isAutoSettingUp.value = false
                     return@launch
@@ -188,7 +191,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
 
             // 3. Background Wi-Fi Discovery (mDNS + LAN port 631/9100 scan)
             if (currentSettings.wifiAutoDiscovery || userInitiated) {
-                _autoSetupStatus.value = "Scanning Wi-Fi network for IPP & JetDirect printers..."
+                _autoSetupStatus.value = "Scanning Wi-Fi LAN for IPP (631) & Raw TCP (9100) printers..."
                 wifiDiscovery.startDiscovery()
                 val maxWaitMs = if (userInitiated) 5000L else 3200L
                 val startedAt = System.currentTimeMillis()
@@ -206,7 +209,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 wifiDiscovery.stopDiscovery()
 
                 if (matched != null) {
-                    _autoSetupStatus.value = "Configuring ${matched.serviceName} (${matched.host})..."
+                    _autoSetupStatus.value = "Connecting directly to ${matched.serviceName} (${matched.host})..."
                     val probe = wifiDiscovery.probePrinter(
                         host = matched.host,
                         port = matched.port,
@@ -224,16 +227,15 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                         lastStatus = probe.statusText
                     )
                     repository.saveAndSelectPrinter(entity)
-                    _autoSetupStatus.value = "Auto-Connected: ${matched.serviceName} (${matched.host}:${matched.port})"
+                    _autoSetupStatus.value = "Direct Wi-Fi Connected: ${matched.serviceName} (${matched.host}:${matched.port})"
                     _probeFeedback.value = _autoSetupStatus.value
                     _isAutoSettingUp.value = false
                     return@launch
                 }
             }
 
-            // 4. Universal fallback: Android Native Print Spooler (works with Mopria / Wi-Fi / USB / PDF)
-            repository.ensureSystemPrinterFallback()
-            _autoSetupStatus.value = "Auto-Setup Ready: Android Native Print Driver active (works with all printers)"
+            // 4. No physical printer found yet — remain strictly direct inside PRINT GO
+            _autoSetupStatus.value = "No Wi-Fi/USB printer found yet — tap Connect Printer to enter IP or plug USB OTG"
             if (userInitiated) {
                 _probeFeedback.value = _autoSetupStatus.value
             }
@@ -250,7 +252,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         }
         if (target != null) {
             connectUsbPrinter(target)
-            _autoSetupStatus.value = "USB OTG Auto-Connected: ${target.displayName}"
+            _autoSetupStatus.value = "Direct USB OTG Connected: ${target.displayName}"
         }
     }
 
@@ -292,7 +294,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         usbPrinterManager.requestUsbPermission(device)
     }
 
-    fun connectDiscoveredWifiPrinter(discovered: DiscoveredWifiPrinter) {
+    fun connectDiscoveredWifiPrinter(discovered: DiscoveredWifiPrinter, dispatchPendingJob: Boolean = false) {
         viewModelScope.launch {
             _probeFeedback.value = "Verifying ${discovered.serviceName}..."
             val probe = wifiDiscovery.probePrinter(
@@ -311,8 +313,11 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 isDefault = true,
                 lastStatus = probe.statusText
             )
-            repository.saveAndSelectPrinter(entity)
+            val saved = repository.saveAndSelectPrinter(entity)
             _probeFeedback.value = "${discovered.serviceName}: ${probe.statusText}"
+            if (dispatchPendingJob) {
+                livePrintEngine.dispatchQueuedJobToPrinter(saved)
+            }
         }
     }
 
@@ -321,7 +326,9 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         host: String,
         port: Int,
         protocol: PrinterProtocol,
-        ippPath: String = "/ipp/print"
+        ippPath: String = "/ipp/print",
+        dispatchPendingJob: Boolean = false,
+        thermalMode: Boolean? = null
     ) {
         viewModelScope.launch {
             val cleanHost = host.trim()
@@ -338,12 +345,18 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 isDefault = true,
                 lastStatus = probe.statusText
             )
-            repository.saveAndSelectPrinter(entity)
+            val saved = repository.saveAndSelectPrinter(entity)
+            if (thermalMode != null) {
+                _useThermalEscPos.value = thermalMode
+            }
             _probeFeedback.value = "$cleanName saved — ${probe.statusText}"
+            if (dispatchPendingJob) {
+                livePrintEngine.dispatchQueuedJobToPrinter(saved, thermalOverride = thermalMode)
+            }
         }
     }
 
-    fun connectUsbPrinter(usb: DetectedUsbPrinter) {
+    fun connectUsbPrinter(usb: DetectedUsbPrinter, dispatchPendingJob: Boolean = false) {
         viewModelScope.launch {
             if (!usb.hasPermission) {
                 usbPrinterManager.requestUsbPermission(usb.device)
@@ -358,21 +371,21 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 isDefault = true,
                 lastStatus = if (usb.hasPermission) "USB Connected & Ready" else "Awaiting USB Permission"
             )
-            repository.saveAndSelectPrinter(entity)
+            val saved = repository.saveAndSelectPrinter(entity)
             _probeFeedback.value = "Selected USB printer: ${usb.displayName}"
+            if (dispatchPendingJob) {
+                livePrintEngine.dispatchQueuedJobToPrinter(saved)
+            }
         }
     }
 
-    fun selectAndroidNativePrinter() {
-        viewModelScope.launch {
-            repository.ensureSystemPrinterFallback()
-            _probeFeedback.value = "Active: Android Native Print Spooler (works with all Mopria / Wi-Fi / USB / PDF printers)"
-        }
-    }
-
-    fun selectSavedPrinter(printer: SavedPrinterEntity) {
+    fun selectSavedPrinter(printer: SavedPrinterEntity, dispatchPendingJob: Boolean = false) {
+        if (printer.typeEnum == PrinterConnectionType.SYSTEM) return
         viewModelScope.launch {
             repository.selectDefaultPrinter(printer.id)
+            if (dispatchPendingJob) {
+                livePrintEngine.dispatchQueuedJobToPrinter(printer)
+            }
             if (printer.typeEnum == PrinterConnectionType.WIFI) {
                 val probe = wifiDiscovery.probePrinter(
                     printer.host,
@@ -383,7 +396,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 repository.updatePrinterStatus(printer.id, probe.statusText)
                 _probeFeedback.value = "${printer.name}: ${probe.statusText}"
             } else {
-                _probeFeedback.value = "Active printer: ${printer.name}"
+                _probeFeedback.value = "Active USB printer: ${printer.name}"
             }
         }
     }
@@ -405,8 +418,6 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
                 val status = if (found != null) "USB OTG Attached" else "USB Cable Not Detected"
                 repository.updatePrinterStatus(printer.id, status)
                 _probeFeedback.value = "${printer.name}: $status"
-            } else {
-                _probeFeedback.value = "${printer.name}: OS Print Spooler Ready"
             }
         }
     }
@@ -450,7 +461,7 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
 
     fun printDiagnosticTestPage() {
         viewModelScope.launch {
-            val targetName = defaultPrinter.value?.name ?: "Android Native Print Driver"
+            val targetName = defaultPrinter.value?.name ?: "Direct Wi-Fi / USB Printer"
             val result = PdfToolsEngine.generatePrinterTestPagePdf(getApplication(), targetName)
             result.onSuccess { info ->
                 printPdfFile(info.file, "Printer Diagnostic Test Page", "Test Page", 1)
@@ -459,8 +470,12 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun fallbackToSystemPrint() {
-        livePrintEngine.fallbackPrintViaAndroidSystem()
+    fun switchDirectPrinterForLastJob() {
+        livePrintEngine.reopenPickerForLastJob()
+    }
+
+    fun dismissDirectPrinterPicker() {
+        livePrintEngine.dismissQueuedPicker()
     }
 
     // ---- History ----
@@ -472,9 +487,8 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.clearAllHistory() }
     }
 
-    // ---- Settings ----
+    // ---- Settings (Strictly Three Premium Themes Only) ----
     fun setThemeStyle(style: AppThemeStyle) = viewModelScope.launch { settingsRepository.updateTheme(style) }
-    fun setDarkMode(enabled: Boolean) = viewModelScope.launch { settingsRepository.updateDarkMode(enabled) }
     fun setPaperSize(size: PaperSize) = viewModelScope.launch { settingsRepository.updatePaperSize(size) }
     fun setPrintQuality(quality: PrintQuality) = viewModelScope.launch { settingsRepository.updatePrintQuality(quality) }
     fun setColorMode(mode: ColorMode) = viewModelScope.launch { settingsRepository.updateColorMode(mode) }
@@ -483,7 +497,6 @@ class PrintGoViewModel(application: Application) : AndroidViewModel(application)
     fun setWifiDefaultPort(port: Int) = viewModelScope.launch { settingsRepository.updateWifiDefaultPort(port) }
     fun setPreferIpp(prefer: Boolean) = viewModelScope.launch { settingsRepository.updatePreferIpp(prefer) }
     fun setUsbAutoDetect(enabled: Boolean) = viewModelScope.launch { settingsRepository.updateUsbAutoDetect(enabled) }
-    fun setAutoFallbackToSystem(enabled: Boolean) = viewModelScope.launch { settingsRepository.updateAutoFallbackToSystem(enabled) }
     fun setCopies(copies: Int) = viewModelScope.launch { settingsRepository.updateCopies(copies) }
 
     fun refreshStorageStats() {
